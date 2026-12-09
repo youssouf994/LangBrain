@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Every command goes through `comanda_tool` (2026-12-09)
+
+- **No more bypasses.** `execute_tool_safely` and `force_execute_tool` (`app/tools/motor_control.py`), `POST /events/seed-conflict` and
+  `POST /events/unblock` used to call `set_tool_value` directly, skipping the circuit breaker, metrics, timeout and physical
+  state. They now use `comanda_tool`; a device error comes back as an outcome (the two endpoints answer 502 with the
+  `comanda_tool` result) instead of an exception.
+- **`command_id` born in one place.** `comanda_tool(..., command_id=None)` sets it (a new UUID when missing) in a context
+  variable for the duration of the command (`contesto.command_id_corrente()`). The HTTP adapter uses it for `Idempotency-Key`
+  and the body `command_id`, so the id of a decision in `comandi.py` is the one the gateway receives.
+- **No hard-coded command in the macro check.** `check_body_status` no longer sets `ac_living_room` to `24°C` when the LLM
+  answers `MACRO_ADJUSTMENT_REQUIRED`: the result stays in the messages, and the domain decides what to command.
+
 ### SQLite removed: Postgres only (2026-12-09)
 
 **Breaking.** The database is always Postgres, given by `LANGBRAIN_DB_URL`. Reason: the upcoming device adapters need features

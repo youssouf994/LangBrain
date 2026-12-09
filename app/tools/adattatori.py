@@ -167,7 +167,7 @@ class EffettoreHttp(Reflex):
 
     async def set_tool_value(self, value: Any) -> bool:
         self._verifica_interruttore()
-        comando = str(uuid.uuid4())
+        comando = contesto.command_id_corrente() or str(uuid.uuid4())   # nasce in `comanda_tool`
         try:
             risposta = await self._richiesta(
                 "POST", self.url_comando, json_corpo={"value": value, "command_id": comando},

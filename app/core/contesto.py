@@ -31,6 +31,8 @@ from typing import Iterator
 _correlation_id: ContextVar[str | None] = ContextVar("langbrain_correlation_id", default=None)
 _attore: ContextVar[str | None] = ContextVar("langbrain_attore", default=None)
 _traccia: ContextVar[tuple[str, str] | None] = ContextVar("langbrain_traccia", default=None)  # (trace-id, span-id)
+# Identificativo del comando in corso: lo imposta solo `comanda_tool`, gli adattatori lo leggono (Idempotency-Key, ecc.)
+_command_id: ContextVar[str | None] = ContextVar("langbrain_command_id", default=None)
 
 INTESTAZIONE_CORRELATION = "X-Correlation-Id"
 INTESTAZIONE_ATTORE = "X-Actor"
@@ -54,6 +56,21 @@ def correlation_id_corrente() -> str | None:
 
 def attore_corrente() -> str | None:
     return _attore.get()
+
+
+def command_id_corrente() -> str | None:
+    """L'id del comando che `comanda_tool` sta inviando; None fuori da un comando."""
+    return _command_id.get()
+
+
+@contextlib.contextmanager
+def comando_in_corso(command_id: str) -> Iterator[str]:
+    """Imposta l'id del comando per il blocco (usato solo da `comanda_tool`); al termine ripristina il precedente."""
+    token = _command_id.set(command_id)
+    try:
+        yield command_id
+    finally:
+        _command_id.reset(token)
 
 
 def trace_id_corrente() -> str | None:

@@ -8,6 +8,7 @@ import logging
 from typing import Any
 from app.core.configurazione import get_configurazione
 from app.core.priorita import NOME_BRAIN, trova_blocco_prevalente
+from app.core.risultati import comanda_tool
 from app.tools.nervous_system import NervousSystem
 
 logger = logging.getLogger(__name__)
@@ -48,15 +49,14 @@ async def execute_tool_safely(
         except Exception as e:
             logger.error(f"[{actor_name}] Errore durante la verifica dei blocchi di priorità: {e}")
 
-    # 2. Azionamento del tool reale
-    try:
-        if tool_obj:
-            await tool_obj.set_tool_value(new_value)
-            logger.info(f"[{actor_name}] Tool '{target}' aggiornato a '{new_value}'" + (f" ({reasoning})" if reasoning else ""))
-        return True, f"Tool '{target}' aggiornato a '{new_value}'"
-    except Exception as e:
-        logger.error(f"[{actor_name}] Errore durante l'azionamento di '{target}': {e}")
-        return False, str(e)
+    # 2. Azionamento del tool reale, sempre da `comanda_tool`: interruttore, metriche, stato fisico e command_id
+    if tool_obj:
+        comando = await comanda_tool(tool_obj, target, new_value)
+        if not comando["success"]:
+            logger.error(f"[{actor_name}] Errore durante l'azionamento di '{target}': {comando['response']}")
+            return False, comando["response"]
+        logger.info(f"[{actor_name}] Tool '{target}' aggiornato a '{new_value}'" + (f" ({reasoning})" if reasoning else ""))
+    return True, f"Tool '{target}' aggiornato a '{new_value}'"
 
 
 async def force_execute_tool(
@@ -89,10 +89,12 @@ async def force_execute_tool(
     except Exception as e:
         logger.warning(f"[Brain_Override] Impossibile annullare blocchi su '{target}': {e}")
 
-    # 2. Azionamento diretto senza nessun controllo di priorità
+    # 2. Azionamento diretto senza nessun controllo di priorità (ma da `comanda_tool`, come ogni comando)
     try:
         if tool_obj:
-            await tool_obj.set_tool_value(new_value)
+            comando = await comanda_tool(tool_obj, target, new_value)
+            if not comando["success"]:
+                raise RuntimeError(comando["response"])
             logger.info(f"[Brain_Override] Tool '{target}' forzato a '{new_value}' (action={action})")
 
         # 3. Audit log dell'override forzato

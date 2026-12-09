@@ -106,6 +106,22 @@ class ComandoTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((metodo, url, corpo["value"]), ("POST", OPZIONI["url"], "UNLOCKED"))
         self.assertEqual(corpo["command_id"], chiave)
 
+    async def test_la_chiave_di_idempotenza_viene_da_comanda_tool(self):
+        viste = []
+
+        def gestore(r):
+            viste.append((json.loads(r.content)["command_id"], r.headers["idempotency-key"]))
+            return httpx.Response(204)
+
+        e = effettore(gestore)
+        r = await comanda_tool(e, "serratura", "UNLOCKED", command_id="cmd-42")
+        self.assertTrue(r["success"])
+        self.assertEqual(viste[0], ("cmd-42", "cmd-42"))
+        await comanda_tool(e, "serratura", "LOCKED")   # senza id: comanda_tool ne genera uno nuovo
+        self.assertNotEqual(viste[1][0], "cmd-42")
+        self.assertEqual(viste[1][0], viste[1][1])
+        self.assertIsNone(contesto.command_id_corrente())   # fuori dal comando la variabile torna vuota
+
     async def test_url_comando_separato(self):
         viste = []
         e = effettore(lambda r: viste.append(str(r.url)) or httpx.Response(200), url_comando="http://gateway.test/cmd")
