@@ -13,7 +13,7 @@ Alla scadenza applica l'azione scelta in configurazione ([hitl] azione_alla_scad
   umano      il grafo resta in pausa e l'API segnala soltanto che il timer è scaduto.
 
 La durata è `max_wait_seconds` di POST /hitl/config se impostato, altrimenti `timer_predefinito_secondi`.
-Le scadenze sono nel database (SQLite o Postgres), quindi sopravvivono ai riavvii insieme agli interrupt del checkpointer.
+Le scadenze sono nel database, quindi sopravvivono ai riavvii insieme agli interrupt del checkpointer.
 
 Lo stesso gestore serve anche altri grafi (per esempio quello di un nodo installato): a chi lo crea basta passare il
 grafo, il database, e se servono regole proprie quando il timer è attivo, quanto dura, che cosa fa alla scadenza e

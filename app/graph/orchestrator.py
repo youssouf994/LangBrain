@@ -645,15 +645,8 @@ class BrainAgent(BaseAgent):
         macro_response = await self.ask_brain(system_prompt, user_prompt, temperature=0.1, max_tokens=2048)
         logger.info(f"[{self.name}] Risultato check_body_status: {macro_response}")
 
-        if "MACRO_ADJUSTMENT_REQUIRED" in macro_response.upper():
-            await self.apply_status(
-                target="ac_living_room",
-                action="MACRO_ECO_MODE",
-                new_value="24°C",
-                reasoning=f"Regolazione macro da check_body_status: {macro_response}",
-                escalated=False,
-                tools_map=self.tools
-            )
+        # Nessun comando fisico da qui: quale dispositivo regolare e come lo decide il dominio applicativo (come per i flag
+        # di controllo sopra). Il risultato resta nei messaggi.
 
         updates: dict[str, Any] = {
             "messages": [AIMessage(content=f"[{self.name}] Macro Check Completato: {macro_response}")]

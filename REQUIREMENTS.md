@@ -8,7 +8,7 @@ Boilerplate LangGraph dimostrativo rivolto a dev/indie hacker generici. Mostra u
 ## Stack Tecnologico
 - **Framework Agenti**: LangGraph
 - **API Server**: FastAPI (streaming del grafo con Server-Sent Events; WebSocket non implementato)
-- **Database**: SQLite per il boilerplate (schema facilmente migrabile a Postgres)
+- **Database**: Postgres (SQLAlchemy Core, migrazioni Alembic)
 - **Containerizzazione**: Docker & Docker Compose
 
 ## Architettura Concettuale
@@ -55,7 +55,7 @@ I dispositivi non pre-registrati vengono creati automaticamente come `IoTDeviceT
 
 Nota operativa (2026-09-04):
 - È stata aggiunta una variabile di ambiente di sviluppo `MAO_ENABLE_MOCK` (valore `1`) che abilita una risposta mock del MAO per test locali senza credenziali LLM.
-- Il progetto include un checkpointer persistente su SQLite (`AsyncSqliteSaver`) in `app/checkpointer.py`, sullo stesso file del DB applicativo (tabelle `checkpoints` e `writes`). Thread e interrupt HITL pendenti sopravvivono a riavvii e ricompilazioni; per un deployment multi-worker resta necessario un backend condiviso come Postgres/Redis.
+- Il progetto include un checkpointer persistente su Postgres (`AsyncPostgresSaver`) in `app/checkpointer.py`, nello stesso database dell'applicazione. Thread e interrupt HITL pendenti sopravvivono a riavvii e ricompilazioni e sono condivisi tra più processi.
 - `LOCAL_MODEL_BASE_URL` configura l'accesso locale; `LOCAL_MODEL_DOCKER_BASE_URL` configura l'endpoint visto dal container. Su una macchina LAN possono coincidere.
 - `LOCAL_MODEL` deve corrispondere esattamente a un ID restituito dall'endpoint OpenAI-compatible `/v1/models`.
 - La semantica e la normalizzazione di `action`, `old_value` e `new_value` sono contratti del dominio applicativo. Ogni sviluppatore deve validare i valori ammessi nel proprio tool/agente; il core non converte automaticamente azioni simboliche in stati fisici.
@@ -63,7 +63,7 @@ Nota operativa (2026-09-04):
 
 ## Modelli Dati & DB
 
-### DB Schema (SQLite)
+### DB Schema (Postgres)
 - `events`: `event_id` (PK), `actor`, `action`, `target`, `old_value`, `new_value`, `reasoning`, `timestamp`, `escalated` (bool). Indici su `target` e `timestamp`.
 - `readings`: `reading_id` (PK), `sensor_id`, `agent_owner`, `value`, `unit`, `timestamp`.
 - `agents_registry`: `name` (PK), `level`, `parent_agent_name`, `managed_targets`, `sub_agent_names`, `system_prompt_template`, `user_prompt_template`, `conflict_window_minutes`, `priority_weight`.
@@ -101,7 +101,7 @@ LangBrain/
 │   │   ├── base_agent.py           # DNA comune di ogni agente (applica stato, priorità, escalation)
 │   │   ├── agent_climate.py        # Agente Clima nativo
 │   │   ├── dynamic_agent.py        # Agente dinamico configurabile a runtime (Livelli 1..N)
-│   │   ├── agent_registry.py       # Registro gerarchico su SQLite
+│   │   ├── agent_registry.py       # Registro gerarchico nel database
 │   │   └── medical_agents.py       # Agenti fisiologici (Cardiovascolare, Respiratorio)
 │   ├── core/
 │   │   ├── configurazione.py       # Lettura e validazione di configurazione.toml
@@ -124,13 +124,13 @@ LangBrain/
 │   │   ├── event_log.py            # Sistema nervoso: audit log degli eventi e sblocchi
 │   │   └── tool_wrapper.py         # Attuazione con controllo di priorità e override
 │   ├── db/
-│   │   ├── database.py             # Schema SQLite (events, readings, ...)
+│   │   ├── database.py             # Inizializzazione dello schema (events, readings, ...)
 │   │   └── scenario.py             # Scenari di dati riproducibili
 │   ├── api/
 │   │   └── main.py                 # API REST FastAPI (grafo, streaming, HITL, agenti, tool, eventi)
 │   ├── static/
 │   │   └── demo_grafo.html         # Pagina "grafo in azione", servita su GET /demo
-│   └── checkpointer.py             # Checkpointer LangGraph persistente su SQLite
+│   └── checkpointer.py             # Checkpointer LangGraph persistente su Postgres
 ├── examples/
 │   ├── avvia_demo.py               # Server + scenario di prova + pagina web del grafo
 │   ├── crea_scenario.py            # Azzera un database e crea uno scenario di prova

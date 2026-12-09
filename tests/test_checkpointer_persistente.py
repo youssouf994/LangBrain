@@ -1,9 +1,9 @@
 import os
-from sqlite_chiusura import connetti
 import tempfile
 import unittest
 from unittest.mock import AsyncMock, patch
 
+from db_diretto import tabelle
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.types import Command
 
@@ -83,13 +83,11 @@ class CheckpointerPersistenteTest(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual((await grafo.aget_state(self.config)).next, ())
 
-    async def test_tabelle_create_nello_stesso_file_del_db_applicativo(self):
+    async def test_tabelle_create_nello_stesso_database_dell_applicazione(self):
         await apri_checkpointer(self.percorso_db)
         await chiudi_checkpointer()
 
-        with connetti(self.percorso_db) as db:
-            tabelle = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
-        self.assertTrue({"checkpoints", "writes"} <= tabelle)
+        self.assertTrue({"checkpoints", "checkpoint_writes", "checkpoint_blobs"} <= tabelle(self.percorso_db))
 
     async def test_apertura_ripetuta_restituisce_la_stessa_istanza(self):
         primo = await apri_checkpointer(self.percorso_db)

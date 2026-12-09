@@ -22,7 +22,10 @@ Formato (le chiavi opzionali compaiono solo quando servono):
 import asyncio
 import logging
 import time
+import uuid
 from typing import Any
+
+from app.core import contesto
 
 logger = logging.getLogger(__name__)
 
@@ -130,15 +133,19 @@ async def leggi_tool(tool_obj: Any, device_name: str, timeout: float = TIMEOUT_T
 
 
 async def comanda_tool(
-    tool_obj: Any, device_name: str, valore: Any, timeout: float = TIMEOUT_TOOL_SECONDI
+    tool_obj: Any, device_name: str, valore: Any, timeout: float = TIMEOUT_TOOL_SECONDI, command_id: str | None = None
 ) -> dict[str, Any]:
     """
     Invia un comando a un tool senza mai sollevare: restituisce {device_name, success, response, ...}.
     Un comando riuscito viene registrato come ultimo stato noto del dispositivo (`app/core/stato_fisico.py`).
+
+    `command_id` (se manca se ne genera uno) è l'unico punto in cui nasce l'identificativo del comando: durante l'invio è in
+    `contesto.command_id_corrente()`, da cui lo leggono gli adattatori (es. `Idempotency-Key` HTTP).
     """
     inizio = time.perf_counter()
     try:
-        esito = await asyncio.wait_for(tool_obj.set_tool_value(valore), timeout=timeout)
+        with contesto.comando_in_corso(command_id or str(uuid.uuid4())):
+            esito = await asyncio.wait_for(tool_obj.set_tool_value(valore), timeout=timeout)
     except ErroreTool as e:
         _misura("command", device_name, inizio, e.codice)
         return _errore(device_name, e.messaggio, e.codice, e.dettagli)

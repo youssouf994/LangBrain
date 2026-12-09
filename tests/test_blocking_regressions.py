@@ -145,6 +145,36 @@ class BlockingRegressionTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("ac_living_room=REJECTED", message)
         brain.ask_brain.assert_not_awaited()
 
+    async def test_health_check_sends_no_hardcoded_command(self):
+        brain = BrainAgent(tools=[])
+        brain.ask_brain = AsyncMock(return_value="STATUS: MACRO_ADJUSTMENT_REQUIRED")
+        brain.apply_status = AsyncMock()
+
+        result = await brain.check_body_status(graph_state(), [{"sensor_id": "t", "value": 30}], [])
+
+        brain.apply_status.assert_not_awaited()
+        self.assertIn("MACRO_ADJUSTMENT_REQUIRED", result["messages"][0].content)
+
+    async def test_motor_control_goes_through_comanda_tool(self):
+        from app.tools import motor_control
+
+        class Guasto:
+            async def set_tool_value(self, valore):
+                raise ConnectionError("bus giù")
+
+        log = MagicMock()
+        log.get_recent_events = AsyncMock(return_value=[])
+        log.mark_resolved = AsyncMock()
+        log.log_event = AsyncMock()
+        validazione = MagicMock(ammesso=True, valore="ON")
+        with patch.object(motor_control, "get_configurazione") as conf:
+            conf.return_value.valida_comando.return_value = validazione
+            ok, msg = await motor_control.execute_tool_safely("agent_x", 1.0, "luce", Guasto(), "ON", event_log=log)
+            self.assertFalse(ok)          # nessuna eccezione propagata: l'errore torna come esito
+            self.assertIn("bus giù", msg)
+            ok, msg = await motor_control.force_execute_tool("luce", Guasto(), "OVERRIDE", "ON", event_log=log)
+            self.assertFalse(ok)
+
     async def test_llm_proxy_returns_503_without_unhandled_traceback(self):
         from fastapi import HTTPException
         from app.api.main import LlmProxyRequest, invoke_llm

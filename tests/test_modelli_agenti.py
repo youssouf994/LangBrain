@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from unittest.mock import AsyncMock, patch
 
-import aiosqlite
+from db_diretto import connetti
 from fastapi import HTTPException
 
 from app.agents.agent_registry import AgentRegistry
@@ -110,9 +110,8 @@ class RisoluzioneModelloTest(DatabaseTemporaneoMixin, unittest.IsolatedAsyncioTe
         self.assertEqual((await risolvi_modello("organo", inesistente)).origine, "predefinito")
 
     async def test_un_ciclo_nei_dati_non_causa_un_ciclo_infinito(self):
-        async with aiosqlite.connect(self.db) as db:
-            await db.execute("UPDATE agents_registry SET parent_agent_name = 'sottocomponente' WHERE name = 'organo'")
-            await db.commit()
+        with connetti(self.db) as db:
+            db.execute("UPDATE agents_registry SET parent_agent_name = 'sottocomponente' WHERE name = 'organo'")
         self.assertEqual((await self.risolvi("componente")).origine, "predefinito")
 
 

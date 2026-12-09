@@ -349,7 +349,7 @@ def build_graph(
     Costruisce e compila il grafo con topologia ad albero gerarchico (Padre <-> Figlio)
     e wrapper per la gestione dinamica degli Interrupt HITL.
 
-    `checkpointer` salva stato e interrupt (in esecuzione reale è quello SQLite di `app.checkpointer`).
+    `checkpointer` salva stato e interrupt (in esecuzione reale è quello Postgres di `app.checkpointer`).
     Se omesso si usa un `MemorySaver` volatile, adatto solo a test e demo.
     """
     shared_tools = default_effectors()

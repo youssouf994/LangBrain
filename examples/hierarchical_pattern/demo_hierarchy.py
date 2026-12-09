@@ -20,7 +20,12 @@ ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT))
 
 # Database dedicato alla demo: i tuoi dati non vengono toccati. Va impostato prima di importare l'applicazione.
-os.environ.setdefault("DB_PATH", str(ROOT / "demo_gerarchia.db"))
+from dotenv import load_dotenv  # noqa: E402
+
+load_dotenv(ROOT / ".env")
+from app.core import archivio  # noqa: E402
+
+os.environ["DB_PATH"] = archivio.url_con_schema("demo_gerarchia")  # schema dedicato nel database di LANGBRAIN_DB_URL
 
 from app.agents.agent_registry import AgentRegistry
 from app.db.database import DB_PATH

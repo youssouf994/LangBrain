@@ -15,18 +15,19 @@ Il caso d'uso dimostrativo principale è una **smart home**, affiancato da una d
 
 ## 🚀 Avvio rapido
 
-Serve Python 3.12 o superiore.
+Servono Python 3.12 o superiore e Docker (per il database Postgres).
 
 ```bash
 python -m venv venv && source venv/bin/activate    # su Windows: .\venv\Scripts\Activate.ps1
 python -m pip install -r requirements-dev.txt
-cp .env.example .env                               # inserisci almeno la chiave di un provider LLM
+cp .env.example .env                               # chiave di un provider LLM + password del database (LANGBRAIN_PG_PASSWORD e LANGBRAIN_DB_URL)
+docker compose up -d postgres                      # il database, raggiungibile solo da questo computer
 python examples/avvia_demo.py                      # scenario di prova + pagina "grafo in azione"
 ```
 
-La demo crea un database dedicato (`demo.db`, i tuoi dati non vengono toccati), avvia il server e apre `http://127.0.0.1:8765/demo`. Premi **Esegui un ciclo**: i nodi della gerarchia si illuminano uno dopo l'altro mentre gli agenti (modelli reali) ragionano, gli eventi e i dispositivi si aggiornano e, quando il Brain chiede l'approvazione per la porta, decidi tu con **Approva** o **Respingi**.
+La demo crea uno schema dedicato nel database (`demo`, i tuoi dati non vengono toccati), avvia il server e apre `http://127.0.0.1:8765/demo`. Premi **Esegui un ciclo**: i nodi della gerarchia si illuminano uno dopo l'altro mentre gli agenti (modelli reali) ragionano, gli eventi e i dispositivi si aggiornano e, quando il Brain chiede l'approvazione per la porta, decidi tu con **Approva** o **Respingi**.
 
-Per il server vero: `python -m uvicorn app.api.main:app` (un processo) oppure `python -m app.serve` (più processi: l'app è usabile da più persone contemporaneamente) oppure `docker compose up`. Il database è SQLite (file `DB_PATH`) di default; con `LANGBRAIN_DB_BACKEND=postgres` e `LANGBRAIN_DB_URL=postgresql://...` (anche in `docker compose`) è Postgres; come tornare indietro: [`docs/ROLLBACK.md`](docs/ROLLBACK.md). Le scelte dell'utente (dispositivi e valori ammessi, provider e modelli, HITL, timer) stanno in [`configurazione.toml`](configurazione.toml), i segreti nel `.env`. La guida completa è in [`docs/HOW_TO_CUSTOMIZE.md`](docs/HOW_TO_CUSTOMIZE.md); sicurezza e contributi in [`SECURITY.md`](SECURITY.md) e [`CONTRIBUTING.md`](CONTRIBUTING.md).
+Per il server vero: `python -m uvicorn app.api.main:app` (un processo) oppure `python -m app.serve` (più processi: l'app è usabile da più persone contemporaneamente) oppure `docker compose up`. Il database è sempre Postgres: `LANGBRAIN_DB_URL=postgresql://...` (il `docker compose` ha il suo; un Postgres gestito va bene uguale). Le scelte dell'utente (dispositivi e valori ammessi, provider e modelli, HITL, timer) stanno in [`configurazione.toml`](configurazione.toml), i segreti nel `.env`. La guida completa è in [`docs/HOW_TO_CUSTOMIZE.md`](docs/HOW_TO_CUSTOMIZE.md); sicurezza e contributi in [`SECURITY.md`](SECURITY.md) e [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 ---
 
@@ -170,19 +171,19 @@ LangBrain/
 ├── configurazione.toml             # Scelte dell'utente: effettori e valori ammessi, provider LLM, HITL, segnali (config.example.toml: versione inglese)
 ├── run_loop.py                     # Loop event-driven con produttore di eventi dei sensori
 ├── docker-compose.test.yml         # Postgres usa e getta per la suite (porta 55433)
-├── .github/workflows/ci.yml        # CI: SQLite su Python 3.12/3.14, suite su Postgres 16, build Docker, scansione segreti e dipendenze
+├── .github/workflows/ci.yml        # CI: suite su Postgres 16 con Python 3.12/3.14, build Docker, scansione segreti e dipendenze
 ├── app/
 │   ├── MAO/
 │   │   └── model_access_object.py  # Model Access Object (OpenRouter, Google AI Studio, Mistral, LLM locale)
 │   ├── agents/
 │   │   ├── base_agent.py           # DNA comune di ogni agente (applica stato, priorità, escalation)
 │   │   ├── dynamic_agent.py        # Agente dinamico configurabile a runtime (Livelli 1..N), una chiamata per ciclo
-│   │   ├── agent_registry.py       # Registro gerarchico (SQLite o Postgres)
+│   │   ├── agent_registry.py       # Registro gerarchico (nel database)
 │   │   ├── agenti_nativi.py        # Carica per nome gli agenti nativi di esempio da examples/
 │   │   └── agent_climate.py, medical_agents.py   # Alias dei vecchi percorsi (ora in examples/)
 │   ├── core/
 │   │   ├── approvazioni.py         # Approvazioni HITL come oggetti con `approval_id` stabile (approve/reject)
-│   │   ├── archivio.py             # Unico punto d'accesso al database (SQLAlchemy Core, SQLite o Postgres)
+│   │   ├── archivio.py             # Unico punto d'accesso al database (SQLAlchemy Core, Postgres)
 │   │   ├── avvio.py                # Controlli all'avvio (database, chiavi) e rifiuto se la configurazione è incompleta
 │   │   ├── bus_eventi.py           # Bus di eventi con id monotono persistito, `Last-Event-ID` e buffer
 │   │   ├── comandi.py              # `tenta_comando`: comando dall'esterno del grafo con esito strutturato
@@ -223,7 +224,7 @@ LangBrain/
 │   │   ├── statistiche_grafo.py    # Statistiche per i grafici: nodi del grafo e segnali nel tempo
 │   │   └── baseTool.py, sensor_tools.py, event_log.py, tool_wrapper.py, medical_tools.py   # Alias dei vecchi nomi
 │   ├── db/
-│   │   ├── database.py             # Inizializzazione e migrazioni additive (SQLite o Postgres)
+│   │   ├── database.py             # Inizializzazione e migrazioni dello schema
 │   │   ├── schema.py               # Schema delle tabelle (events, signals, node_runs, ...)
 │   │   └── scenario.py             # Scenari di dati riproducibili
 │   ├── api/
@@ -236,7 +237,7 @@ LangBrain/
 │   │   ├── settings_form.js, common.css   # Modulo del form e tema comuni alle pagine
 │   │   └── i18n/                   # Testi delle pagine in italiano e inglese
 │   ├── serve.py                    # `python -m app.serve`: supervisore uvicorn con più worker
-│   └── checkpointer.py             # Checkpointer LangGraph persistente (SQLite o Postgres)
+│   └── checkpointer.py             # Checkpointer LangGraph persistente (Postgres)
 ├── examples/
 │   ├── avvia_demo.py               # Server + scenario di prova + pagina web del grafo
 │   ├── crea_scenario.py            # Azzera un database e crea uno scenario di prova
@@ -252,7 +253,6 @@ LangBrain/
 └── docs/
     ├── HOW_TO_CUSTOMIZE.md / .en.md # Guida alla personalizzazione, mappatura API, estensioni
     ├── PROJECT_STATUS.md / .en.md  # Stato del progetto, limiti noti e roadmap
-    ├── ROLLBACK.md                 # Come tornare da Postgres a SQLite
     ├── API_SMOKE_TEST.md           # Smoke test dell'API con curl (Bash)
     └── API_SMOKE_TEST_WINDOWS.ps1  # Smoke test dell'API per PowerShell
 ```
@@ -266,7 +266,7 @@ LangBrain/
 | Framework Agenti | **LangGraph** | Grafi stateful con cicli, routing condizionale e checkpointing nativo |
 | Provider LLM | **MAO Proxy** | OpenRouter, Google AI Studio (Gemini), Mistral e LLM locali (vLLM, LM Studio), con modello per singolo agente |
 | API Server | **FastAPI** | Server HTTP/REST asincrono 100% headless con Swagger UI interattiva |
-| Database | **SQLite** (predefinito) o **Postgres** (`LANGBRAIN_DB_BACKEND=postgres`), via SQLAlchemy | Zero setup in locale; Postgres per deploy con filesystem effimero (Scaleway, Supabase...). Persistenza audit log, registro agenti e stato |
+| Database | **Postgres** (`LANGBRAIN_DB_URL`), via SQLAlchemy | In locale con `docker compose`; in produzione anche gestito (Scaleway, Supabase, RDS...). Persistenza audit log, registro agenti e stato, condivisa tra più processi |
 
 ---
 
@@ -286,11 +286,11 @@ Chi comanda cosa: le chiavi dell'API hanno tre ruoli (`tirocinante`, `medico_di_
    ```bash
    python examples/avvia_demo.py [--scenario conflitto_porta|base|finestra_aperta] [--modello Brain=mistral:ministral-8b-latest]
    ```
-2. **Scenari di dati (`examples/crea_scenario.py`):** azzera un database e ci crea gerarchia, storico ed eventuale conflitto, per provare l'API a mano (fa prima un backup).
+2. **Scenari di dati (`examples/crea_scenario.py`):** azzera un database (o uno schema dedicato con `--schema`) e ci crea gerarchia, storico ed eventuale conflitto, per provare l'API a mano (backup prima: `pg_dump`).
 3. **Gerarchia Smart Home (`examples/hierarchical_pattern/demo_hierarchy.py`):** crea da codice la gerarchia Brain → Organi → Componenti e mostra l'escalation ricorsiva dal componente serratura al Brain, che chiede l'approvazione dell'operatore.
 4. **Omeostasi medica (`examples/medical_homeostasis/demo_medical_homeostasis.py`):** tachicardia (160 BPM) e ipossia (82% SpO2): l'agente respiratorio riporta la saturazione a 95%; la tachicardia severa sale al Brain e, se la respinge, l'operatore sblocca e il protocollo ripristina 100 BPM.
 
-Le demo 3 e 4 usano un proprio database (`demo_gerarchia.db`, `demo_medica.db`) e il provider LLM predefinito del `.env`.
+Le demo 3 e 4 usano un proprio schema nel database (`demo_gerarchia`, `demo_medica`) e il provider LLM predefinito del `.env`.
 
 ---
 

@@ -160,7 +160,7 @@
     "hlp_env_api_key_medico_di_guardia": "Chiave dell'operatore di turno: cicli del grafo, comandi, decisioni HITL. Solo scrittura qui.",
     "hlp_env_api_key_primario": "Chiave dell'amministratore: tutto, anche questa pagina. Solo scrittura qui.",
     "hlp_env_api_key": "Chiave unica storica: vale come amministratore. Solo scrittura qui.",
-    "hlp_env_db_path": "Database SQLite di LangBrain.",
+    "hlp_env_langbrain_db_url": "URL del database Postgres di LangBrain (postgresql://utente:password@host:5432/database). Solo scrittura.",
     "hlp_env_flag_ttl_minutes": "Minuti di durata di un flag di controllo prima che scada.",
     "fld_config_general_language": "Lingua",
     "hlp_config_general_language": "Lingua dei prompt predefiniti, dei messaggi dell'API e delle pagine web.",

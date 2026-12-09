@@ -2,7 +2,6 @@
 #   python -m pip install -r requirements.txt && python -m pip freeze
 # Usato dal Dockerfile per build riproducibili. Non modificarlo a mano: rigenerarlo quando cambia requirements.txt.
 # Verificato con Python 3.14 (sviluppo) e controllato per Python 3.12 (Docker).
-aiosqlite==0.22.1
 alembic==1.20.0
 annotated-doc==0.0.5
 annotated-types==0.8.0
@@ -31,7 +30,6 @@ langchain-protocol==0.0.19
 langgraph==1.2.14
 langgraph-checkpoint==4.3.2
 langgraph-checkpoint-postgres==3.2.0
-langgraph-checkpoint-sqlite==3.1.2
 langgraph-prebuilt==1.1.2
 langgraph-sdk==0.4.14
 langsmith==0.14.9
@@ -53,7 +51,6 @@ requests==2.34.2
 requests-toolbelt==1.0.0
 sniffio==1.3.1
 SQLAlchemy==2.1.4
-sqlite-vec==0.1.9
 starlette==1.8.0
 tenacity==9.2.1
 truststore==0.10.5

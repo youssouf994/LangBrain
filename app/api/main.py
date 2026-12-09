@@ -86,7 +86,7 @@ async def _recompile_system_graph(propaga: bool = True):
         # Compilazione e swap atomici di grafico e tool condivisi
         checkpointer = get_checkpointer()
         if checkpointer is None:
-            logger.warning("Checkpointer SQLite non aperto: il grafo usa uno stato volatile in memoria.")
+            logger.warning("Checkpointer non aperto: il grafo usa uno stato volatile in memoria.")
         _graph, _shared_tools = build_graph(custom_agent_instances=agent_instances, checkpointer=checkpointer)
     if multiprocesso.condiviso():
         _versione_grafo_vista = (await multiprocesso.scrivi("grafo", time.time())) if propaga else (await multiprocesso.versioni("grafo"))["grafo"]
@@ -1051,7 +1051,9 @@ async def seed_conflict(body: SeedConflictRequest):
     )
     tool = _shared_tools.get(body.target)
     if tool:
-        await tool.set_tool_value(body.new_value)
+        comando = await comanda_tool(tool, body.target, body.new_value)
+        if not comando["success"]:
+            return JSONResponse(status_code=502, content=comando)
     return {"seeded": True, "event": body.model_dump()}
 
 
@@ -1086,7 +1088,9 @@ async def unblock_target_endpoint(body: UnblockTargetRequest):
         raise _database_non_disponibile("Sblocco", "Unblock", e) from e
     tool = _shared_tools.get(body.target)
     if tool:
-        await tool.set_tool_value("OFF")
+        comando = await comanda_tool(tool, body.target, "OFF")
+        if not comando["success"]:
+            return JSONResponse(status_code=502, content=comando)
     return {"unblocked": True, "target": body.target, "reasoning": body.reasoning}
 
 

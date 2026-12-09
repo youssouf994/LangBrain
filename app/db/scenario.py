@@ -23,9 +23,7 @@ Gerarchia dello scenario base:
 """
 
 import logging
-import shutil
-from datetime import datetime, timedelta
-from pathlib import Path
+from datetime import timedelta
 
 from sqlalchemy import delete, func, insert, select, text
 
@@ -40,8 +38,9 @@ from app.MAO.model_access_object import PROVIDER_NOTI, normalizza_provider
 logger = logging.getLogger(__name__)
 
 # `alembic_version` va eliminata con le altre: se restasse, Alembic crederebbe lo schema già aggiornato e non ricreerebbe le tabelle.
+# Le tabelle del checkpointer LangGraph non sono qui: le gestisce LangGraph (`app.checkpointer.svuota_checkpoint`).
 TABELLE_DA_SVUOTARE = ("events", "signals", "readings", "node_runs", "agents_registry", "agent_models", "hitl_scadenze", "device_state",
-                       "checkpoints", "writes", "alembic_version")
+                       "alembic_version")
 
 # (nome, padre, target, peso, prompt)
 AGENTI_BASE = [
@@ -71,27 +70,15 @@ SCENARI = ("vuoto", "base", "conflitto_porta", "finestra_aperta")
 
 async def azzera_database(db_path: str) -> None:
     """
-    Elimina tutte le tabelle note (dati applicativi, agenti, modelli, scadenze HITL, checkpoint). Le tabelle vanno
+    Elimina tutte le tabelle note (dati applicativi, agenti, modelli, scadenze HITL). Le tabelle vanno
     eliminate e non solo svuotate: un database con uno schema vecchio o parziale non si potrebbe reinizializzare.
     Vanno ricreate con `Database.init_db()` e gli altri `assicura_tabella`; `crea_scenario` lo fa.
     """
     async with archivio.motore(db_path).begin() as db:
         for tabella in TABELLE_DA_SVUOTARE:
-            if tabella in ('checkpoints', 'writes') and db.dialect.name == 'postgresql':
-                continue  # su Postgres le tabelle del checkpointer hanno altri nomi e le gestisce LangGraph
             # Nomi fissi della nostra lista (non input esterno); l'identificatore è comunque quotato dal dialetto.
             await db.execute(text(f"DROP TABLE IF EXISTS {db.dialect.identifier_preparer.quote(tabella)}"))
     stato_fisico.dimentica_cache()   # la tabella `device_state` non c'è più: la prossima scrittura la ricrea
-
-
-def crea_backup(db_path: str) -> Path | None:
-    """Copia il database in `<nome>.backup-<data>.db` accanto all'originale (il suffisso .db lo lascia fuori da git)."""
-    origine = Path(db_path)
-    if not origine.exists() or origine.stat().st_size == 0:
-        return None
-    destinazione = origine.with_name(f"{origine.stem}.backup-{datetime.now():%Y%m%d-%H%M%S}.db")
-    shutil.copy2(origine, destinazione)
-    return destinazione
 
 
 async def _inserisci_evento(db, ore_fa: float, attore, azione, target, precedente, nuovo, motivo, escalated) -> None:

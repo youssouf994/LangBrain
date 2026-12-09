@@ -9,22 +9,16 @@ from app.db import migrazioni, schema
 
 logger = logging.getLogger(__name__)
 
-DB_PATH = os.getenv("DB_PATH", "langbrain.db")
+# Il database è Postgres (`LANGBRAIN_DB_URL`, letto da `app.core.archivio`): None vuol dire "il database configurato".
+# `DB_PATH` resta solo per i test, che lo impostano a un percorso temporaneo trasformato in uno schema Postgres isolato
+# (`tests/pg_isolamento.py`); in produzione un percorso di file è rifiutato con un errore chiaro (SQLite non è più supportato).
+DB_PATH: str | None = os.getenv("DB_PATH") or None
 
 class Database:
-    def __init__(self, db_path: str = DB_PATH):
+    def __init__(self, db_path: str | None = DB_PATH):
         self.db_path = db_path
 
     async def init_db(self):
-        # Solo per un file SQLite: con un URL (Postgres) non c'è una cartella da creare.
-        dirname = "" if "://" in self.db_path else os.path.dirname(self.db_path)
-        if dirname:
-            try:
-                os.makedirs(dirname, exist_ok=True)
-            except OSError as e:
-                logger.error(f"Errore durante la creazione della cartella: {e}")
-                raise
-
         try:
             async with archivio.motore(self.db_path).begin() as db:
                 # 1-5. Schema (tabelle, colonne, indici): lo porta all'ultima revisione Alembic (`migrations/`,

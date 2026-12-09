@@ -4,25 +4,17 @@ Suite di Windows: `conftest.py` proprio (percorsi con `as_posix`, `tests/` nel `
 modulo di `tests/`, che lo riesegue con `from tests.<nome> import *`. `tests/` è la suite di Linux e della CI; i test nuovi del nucleo
 stanno in `tests/` (con il suo modulo qui), quelli scritti solo per Windows stanno qui.
 
-    python -m pytest tests_windows -q -p no:cacheprovider
+    TEST_PG_URL=postgresql://postgres:prova@localhost:55433/langbrain_test python -m pytest tests_windows -q -p no:cacheprovider
+
+Come `tests/`, gira su un Postgres di prova (`docker compose -f docker-compose.test.yml up -d`): ogni database temporaneo è uno schema
+(`tests/pg_isolamento.py`), e per guardare dentro il database di un test si usa `tests/db_diretto.py`.
 
 ## Fallimenti noti: nessuno
 
-La suite di Windows passa per intero. Fino al 16 ottobre 2026 aveva **11 fallimenti `PermissionError [WinError 32]`**
-(`test_win_all.py::DatabaseTest` ×4, `test_win_checkpointer_persistente.py` ×1, `test_win_scenario.py` ×6): alla pulizia della cartella
-temporanea il file SQLite era ancora aperto e Windows non lo lascia cancellare.
-
-**Causa:** quei test aprivano il file con `with sqlite3.connect(percorso) as db:`. Il `with` di `sqlite3` conferma la transazione ma
-**non chiude** la connessione (lo dice la documentazione di Python), quindi il file restava aperto fino alla fine del test. Il codice
-dell'applicazione non c'entrava: usa SQLAlchemy/aiosqlite e chiude. Su Linux lo stesso test passava perché un file aperto si può cancellare.
-
-**Correzione (solo nei test):** `tests/sqlite_chiusura.py` ha `connetti(percorso)`, una `sqlite3.Connection` il cui `__exit__` chiama `close()`
-dopo il commit o il rollback di sempre. I test elencati sopra usano `with connetti(percorso) as db:`; `tests/test_sqlite_chiusura.py` ne prova il
-comportamento (chiusura, commit, rollback, file cancellabile subito). Su Linux non cambia nulla. **In un test nuovo che apre un file SQLite
-a mano usa `connetti`, non `sqlite3.connect`**, altrimenti su Windows il problema ricompare.
-
-Il nodo premium (`langBrainInvoices`) ha lo stesso rimedio, applicato in modo globale nel proprio `tests_windows/conftest.py`
-(`_ConnessioneChiusaAllUscita`): non serve toccarlo, i due si sommano senza conflitti.
+La suite di Windows passa per intero. I vecchi fallimenti `PermissionError [WinError 32]` (un file SQLite ancora aperto alla pulizia della
+cartella temporanea) e il loro rimedio `tests/sqlite_chiusura.py` non esistono più: dal 2026-12-09 SQLite è stato eliminato e il database
+dei test non è più un file. Il nodo premium (`langBrainInvoices`) ha ancora il suo `_ConnessioneChiusaAllUscita` nel proprio
+`tests_windows/conftest.py`: diventa inutile quando anche il nodo passa a Postgres.
 
 ## Test instabili
 

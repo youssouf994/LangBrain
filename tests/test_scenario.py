@@ -1,5 +1,4 @@
 import os
-from sqlite_chiusura import connetti
 import subprocess
 import sys
 import tempfile
@@ -7,12 +6,17 @@ import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock
 
-import aiosqlite
+from db_diretto import connetti, tabelle
+
+try:
+    from tests import pg_isolamento
+except ImportError:
+    import pg_isolamento
 
 from app.agents.agent_registry import AgentRegistry
 from app.core.configurazione import carica_configurazione
 from app.core.modelli_agenti import risolvi_modello
-from app.db.scenario import AGENTI_BASE, SCENARI, azzera_database, crea_backup, crea_scenario
+from app.db.scenario import AGENTI_BASE, SCENARI, azzera_database, crea_scenario
 from app.tools.event_log import EventLog
 
 RADICE = Path(__file__).resolve().parents[1]
@@ -96,32 +100,25 @@ class ScenarioTest(unittest.IsolatedAsyncioTestCase):
             await crea_scenario(self.db, "inventato")
         with self.assertRaises(ValueError):
             await crea_scenario(self.db, "base", {"organ_security": ("provider_inventato", None)})
-        self.assertFalse(os.path.exists(self.db))
+        self.assertEqual(tabelle(self.db), set())
 
     async def test_ricreare_lo_scenario_e_idempotente_e_cancella_i_dati_precedenti(self):
         await crea_scenario(self.db, "base")
-        async with aiosqlite.connect(self.db) as db:
-            await db.execute("INSERT INTO events (actor, action, target) VALUES ('x', 'residuo', 'y')")
-            await db.execute("CREATE TABLE IF NOT EXISTS checkpoints (thread_id TEXT)")
-            await db.execute("INSERT INTO checkpoints VALUES ('vecchio')")
-            await db.commit()
+        with connetti(self.db) as db:
+            db.execute("INSERT INTO events (actor, action, target) VALUES ('x', 'residuo', 'y')")
 
         await crea_scenario(self.db, "base")
 
         self.assertEqual((self.conta("events"), self.conta("agents_registry")), (6, 6))
         with connetti(self.db) as db:
             self.assertEqual(db.execute("SELECT COUNT(*) FROM events WHERE action = 'residuo'").fetchone()[0], 0)
-            # i checkpoint vecchi non sopravvivono (la tabella viene ricreata dal checkpointer all'avvio)
-            self.assertEqual(db.execute("SELECT COUNT(*) FROM sqlite_master WHERE name = 'checkpoints'").fetchone()[0], 0)
 
     async def test_azzera_database_elimina_le_tabelle_e_tollera_quelle_mancanti(self):
-        async with aiosqlite.connect(self.db) as db:
-            await db.execute("CREATE TABLE events (event_id INTEGER PRIMARY KEY, actor TEXT)")
-            await db.execute("INSERT INTO events (actor) VALUES ('x')")
-            await db.commit()
-        await azzera_database(self.db)
         with connetti(self.db) as db:
-            self.assertEqual(db.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall(), [])
+            db.execute("CREATE TABLE events (event_id INTEGER PRIMARY KEY, actor TEXT)")
+            db.execute("INSERT INTO events (event_id, actor) VALUES (1, 'x')")
+        await azzera_database(self.db)
+        self.assertEqual(tabelle(self.db), set())
 
     async def test_un_database_con_schema_vecchio_viene_ricreato_da_capo(self):
         with connetti(self.db) as db:
@@ -133,26 +130,18 @@ class ScenarioTest(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual((self.conta("events"), self.conta("agents_registry")), (6, 6))
 
-    def test_il_backup_copia_il_database_con_suffisso_db(self):
-        Path(self.db).write_bytes(b"contenuto")
-        backup = crea_backup(self.db)
-
-        self.assertTrue(backup.name.endswith(".db") and ".backup-" in backup.name)
-        self.assertEqual(backup.read_bytes(), b"contenuto")
-        self.assertIsNone(crea_backup(os.path.join(self._cartella.name, "non_esiste.db")))
-        vuoto = Path(self._cartella.name) / "vuoto.db"
-        vuoto.write_bytes(b"")
-        self.assertIsNone(crea_backup(str(vuoto)))
-
     def test_ogni_scenario_ha_un_nome_documentato(self):
         self.assertEqual(set(SCENARI), {"vuoto", "base", "conflitto_porta", "finestra_aperta"})
 
 
 class ScriptScenarioTest(unittest.TestCase):
+    """Lo script gira in un processo a parte: gli si passa l'URL di uno schema di prova (`--db`), mai il database del .env."""
+
     def setUp(self):
-        self._cartella = tempfile.TemporaryDirectory()
-        self.addCleanup(self._cartella.cleanup)
-        self.db = os.path.join(self._cartella.name, "script.db")
+        self.db = pg_isolamento.url_schema("t_script_scenario")
+        with connetti(self.db) as db:
+            for tabella in ("events", "agents_registry", "alembic_version"):
+                db.execute(f"DROP TABLE IF EXISTS {tabella} CASCADE")
 
     def esegui(self, *argomenti, **kwargs):
         return subprocess.run(
@@ -160,29 +149,28 @@ class ScriptScenarioTest(unittest.TestCase):
             capture_output=True, text=True, cwd=RADICE, timeout=120, **kwargs,
         )
 
-    def test_lo_script_crea_lo_scenario_e_fa_il_backup_di_un_database_esistente(self):
+    def test_lo_script_crea_lo_scenario_e_cancella_i_dati_precedenti(self):
         with connetti(self.db) as db:
-            db.execute("CREATE TABLE events (event_id INTEGER PRIMARY KEY, actor TEXT NOT NULL, action TEXT NOT NULL, target TEXT NOT NULL)")
+            db.execute("CREATE TABLE events (event_id SERIAL PRIMARY KEY, actor TEXT NOT NULL, action TEXT NOT NULL, target TEXT NOT NULL)")
             db.execute("INSERT INTO events (actor, action, target) VALUES ('vecchio', 'vecchia', 'vecchio')")
         risultato = self.esegui("--scenario", "base", "--si")
 
         self.assertEqual(risultato.returncode, 0, risultato.stderr)
         self.assertIn("6 agenti", risultato.stdout)
-        self.assertIn("Backup:", risultato.stdout)
-        backup = [f for f in os.listdir(self._cartella.name) if ".backup-" in f]
-        self.assertEqual(len(backup), 1)
+        self.assertNotIn("prova@", risultato.stdout)  # la password dell'URL non viene stampata
         with connetti(self.db) as db:
             self.assertEqual(db.execute("SELECT COUNT(*) FROM agents_registry").fetchone()[0], 6)
             self.assertEqual(db.execute("SELECT COUNT(*) FROM events WHERE actor = 'vecchio'").fetchone()[0], 0)
-        with connetti(os.path.join(self._cartella.name, backup[0])) as db:
-            self.assertEqual(db.execute("SELECT COUNT(*) FROM events WHERE actor = 'vecchio'").fetchone()[0], 1)
 
     def test_senza_conferma_non_tocca_nulla(self):
-        Path(self.db).write_bytes(b"dati da non perdere")
+        with connetti(self.db) as db:
+            db.execute("CREATE TABLE events (event_id SERIAL PRIMARY KEY, actor TEXT NOT NULL)")
+            db.execute("INSERT INTO events (actor) VALUES ('da non perdere')")
         risultato = self.esegui("--scenario", "base", input="n\n")
 
         self.assertNotEqual(risultato.returncode, 0)
-        self.assertEqual(Path(self.db).read_bytes(), b"dati da non perdere")
+        with connetti(self.db) as db:
+            self.assertEqual(db.execute("SELECT actor FROM events").fetchall(), [("da non perdere",)])
 
     def test_argomenti_non_validi_sono_rifiutati(self):
         self.assertNotEqual(self.esegui("--scenario", "inventato", "--si").returncode, 0)

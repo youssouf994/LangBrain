@@ -25,7 +25,7 @@ Le pagine web (`/demo`, `/config` e quelle dei nodi installati) prendono i testi
 
 ### Test e scansione di sicurezza
 
-- `python -m pytest tests` esegue tutta la suite con database temporanei e senza chiamare LLM reali: nessun test può toccare `langbrain.db` o il database del `.env`. `tests/test_all.py` è la regressione generale (utilità, database, tool, MAO, agenti, API, HITL, gerarchia, agenti medici); l'unica prova con un modello vero è disattivata e si abilita con `RUN_LLM_TESTS=1 python -m pytest tests/test_all.py -k Reale` (usa le chiavi del `.env`).
+- `python -m pytest tests` esegue tutta la suite su un Postgres di prova (`TEST_PG_URL`, ogni database temporaneo è uno schema: vedi `CONTRIBUTING.md`) e senza chiamare LLM reali: nessun test può toccare il database del `.env`. `tests/test_all.py` è la regressione generale (utilità, database, tool, MAO, agenti, API, HITL, gerarchia, agenti medici); l'unica prova con un modello vero è disattivata e si abilita con `RUN_LLM_TESTS=1 python -m pytest tests/test_all.py -k Reale` (usa le chiavi del `.env`).
 - `scripts/scansione_sicurezza.sh` cerca segreti e vulnerabilità note prima di pubblicare: verifica che `.env` non sia tracciato, esegue `gitleaks` sulla cronologia git e sui file attuali (anche quelli non ancora committati, senza il `.env`) e `pip-audit` su `requirements.lock`. Esce con 0 se è tutto pulito, 1 se trova qualcosa, 2 se mancano gli strumenti. Servono [gitleaks](https://github.com/gitleaks/gitleaks) e `pip install pip-audit`.
 
 ```bash
@@ -159,7 +159,7 @@ Gli script di smoke test inviano l'header quando la variabile d'ambiente `API_KE
 ### Più persone insieme: i worker
 
 `python -m uvicorn app.api.main:app` avvia un processo solo. Per servire più persone contemporaneamente avvia l'API con più
-processi (worker) che condividono la porta e il database SQLite:
+processi (worker) che condividono la porta e il database:
 
 ```bash
 python -m app.serve                              # worker: LANGBRAIN_WORKERS, altrimenti "auto" (uno per CPU, al massimo 4)
@@ -168,15 +168,14 @@ python -m app.serve --workers 4 --host 0.0.0.0 --port 8000
 
 Con più di un worker (`app/core/multiprocesso.py`):
 
-- **I compiti in background girano in un processo alla volta** (un contratto su SQLite: se quel processo muore ne subentra un
+- **I compiti in background girano in un processo alla volta** (un contratto nel database: se quel processo muore ne subentra un
   altro entro pochi secondi): il timer HITL e i compiti dei nodi installati, per esempio la lettura di una casella di posta.
 - **Ciò che prima stava solo nella memoria di un processo è condiviso:** la configurazione HITL a runtime (`POST /hitl/config`),
   il valore degli effettori simulati, gli interruttori ON/OFF dei tool di un nodo e il grafo compilato (un agente creato in un
   processo è visto dagli altri alla richiesta successiva).
 - **Le operazioni sulla stessa risorsa si escludono tra processi** (le operazioni HITL su un thread del grafo; un nodo può usare
   `multiprocesso.blocco(nome)` per le sue risorse).
-- SQLite è in modalità WAL (chi legge non blocca chi scrive) con 30 s di attesa su un file occupato; le migrazioni all'avvio le
-  fa un processo alla volta.
+- Le migrazioni all'avvio le fa un processo alla volta.
 - **Riavvia app** da `/config` funziona con i worker: il processo che riceve la richiesta lascia un file, il supervisore ferma tutti
   i processi e riparte (in Docker esce e lo riavvia la policy del contenitore).
 - Con un worker solo (il predefinito di `python -m uvicorn`) nulla di tutto ciò tocca il database: comportamento e test sono quelli di sempre.
@@ -191,11 +190,16 @@ ripristina il registro completo.
 ### Avvio con Docker Compose
 
 ```powershell
-Copy-Item .env.example .env
+Copy-Item .env.example .env      # imposta almeno LANGBRAIN_PG_PASSWORD (la password del Postgres del compose)
 docker compose up --build
 ```
 
-Il servizio viene pubblicato su `http://127.0.0.1:8000` per default. Puoi cambiare la porta host impostando `LANGBRAIN_PORT` in `.env`. SQLite viene conservato nel volume Docker `langbrain_data`. Il container avvia `python -m app.serve`: `LANGBRAIN_WORKERS` (predefinito `auto`, al massimo 4) sceglie il numero di processi, vedi «Più persone insieme: i worker» sopra.
+Il compose avvia due servizi: `postgres` (il database, dati nel volume `langbrain_pg`, porta pubblicata solo su `127.0.0.1:55432`
+per lo sviluppo fuori da Docker) e `langbrain`, che parte quando il database è pronto. Senza `LANGBRAIN_PG_PASSWORD` il compose si
+rifiuta di partire. Per un Postgres esterno o gestito imposta `LANGBRAIN_DOCKER_DB_URL` (l'URL usato dall'app dentro il compose;
+`LANGBRAIN_DB_URL` del `.env` vale per l'app avviata fuori da Docker).
+
+Il servizio viene pubblicato su `http://127.0.0.1:8000` per default. Puoi cambiare la porta host impostando `LANGBRAIN_PORT` in `.env`. Il container avvia `python -m app.serve`: `LANGBRAIN_WORKERS` (predefinito `auto`, al massimo 4) sceglie il numero di processi, vedi «Più persone insieme: i worker» sopra.
 
 Per arrestare il servizio:
 
@@ -203,7 +207,7 @@ Per arrestare il servizio:
 docker compose down
 ```
 
-Per eliminare anche il volume SQLite, solo quando vuoi cancellare definitivamente i dati:
+Per eliminare anche il volume del database, solo quando vuoi cancellare definitivamente i dati:
 
 ```powershell
 docker compose down --volumes
@@ -699,7 +703,7 @@ Il risultato ha questa forma (formato completo in `app/core/risultati.py`):
 1. Il sotto-agente non riesce ad agire: il motivo sale al padre nell'escalation (campo `tool_result`).
 2. Un padre con `priority_weight` almeno pari a quello di chi ha segnalato il guasto (il Brain sempre) fa una **diagnosi con il modello**, a partire dall'errore, dai tentativi già fatti e dallo storico recente del dispositivo (non c'è una ricerca web). Se il guasto sembra transitorio ritenta il comando **una volta**, sottoposto al normale controllo di priorità; se riesce, l'escalation si chiude.
 3. Se non basta, l'escalation prosegue verso l'alto con la diagnosi e la lista dei tentativi. Ogni agente interviene al massimo una volta.
-4. Il Brain, ultima istanza, mette il grafo in pausa con un interrupt `tool_failure_human_intervention` (payload con dispositivo, esito, diagnosi e tentativi). L'operatore risponde con `POST /graph/resume`: `OVERRIDE` con una direttiva in linguaggio naturale nel campo `reasoning`, oppure qualsiasi altra decisione per prendere atto. L'interrupt sopravvive ai riavvii perché il checkpointer è su SQLite.
+4. Il Brain, ultima istanza, mette il grafo in pausa con un interrupt `tool_failure_human_intervention` (payload con dispositivo, esito, diagnosi e tentativi). L'operatore risponde con `POST /graph/resume`: `OVERRIDE` con una direttiva in linguaggio naturale nel campo `reasoning`, oppure qualsiasi altra decisione per prendere atto. L'interrupt sopravvive ai riavvii perché il checkpointer è nel database.
 
 Per provare il flusso senza hardware usa `POST /tools/{device_id}/fault`.
 
@@ -903,7 +907,7 @@ Con `timer_attivo = 1`, ogni volta che il grafo si ferma in attesa dell'operator
 
 - **`respingi`**: la richiesta viene respinta in automatico (nessuna azione fisica viene eseguita).
 
-Una decisione `SISTEMA` può anche essere inviata a mano con `POST /graph/resume`. Se l'operatore risponde in tempo il timer si chiude; una ripresa dopo la scadenza risponde `409`. Le scadenze sono su SQLite (tabella `hitl_scadenze`) e sopravvivono ai riavvii insieme agli interrupt. Con il timer spento `max_wait_seconds` è solo un metadato e si vede nel payload come attesa massima.
+Una decisione `SISTEMA` può anche essere inviata a mano con `POST /graph/resume`. Se l'operatore risponde in tempo il timer si chiude; una ripresa dopo la scadenza risponde `409`. Le scadenze sono nel database (tabella `hitl_scadenze`) e sopravvivono ai riavvii insieme agli interrupt. Con il timer spento `max_wait_seconds` è solo un metadato e si vede nel payload come attesa massima.
 
 ### B. Gestione dell'Interrupt e Resume del Grafo
 
@@ -913,7 +917,7 @@ Quando l'esecuzione del grafo incontra un punto protetto:
 3. Ripristina l'esecuzione con `POST /graph/resume`, scegliendo una delle tre modalità (per gli interrupt `llm_failure_human_intervention` e `tool_failure_human_intervention` valgono le regole descritte nelle rispettive sezioni):
 
 Nota implementativa (2026-09-04):
-- Il checkpointer è persistente su SQLite (`AsyncSqliteSaver`, tabelle `checkpoints`/`writes` nel file `DB_PATH`): thread e interrupt HITL pendenti sopravvivono a riavvii e ricompilazioni. Viene aperto nel lifespan (`apri_checkpointer()`) e passato a `build_graph(..., checkpointer=...)`; senza checkpointer `build_graph` usa un `MemorySaver` volatile (solo test/demo). `DELETE /system/reset` elimina anche i thread persistiti. La configurazione HITL (`/hitl/config`) invece non è persistita e torna ai valori predefiniti al riavvio.
+- Il checkpointer è persistente su Postgres (`AsyncPostgresSaver`, tabelle `checkpoints`/`checkpoint_writes`/`checkpoint_blobs` nel database dell'applicazione): thread e interrupt HITL pendenti sopravvivono a riavvii e ricompilazioni. Viene aperto nel lifespan (`apri_checkpointer()`) e passato a `build_graph(..., checkpointer=...)`; senza checkpointer `build_graph` usa un `MemorySaver` volatile (solo test/demo). `DELETE /system/reset` elimina anche i thread persistiti. La configurazione HITL (`/hitl/config`) invece non è persistita e torna ai valori predefiniti al riavvio.
 - La ricompilazione del grafo e la sostituzione di `_shared_tools` avvengono sotto un lock asincrono per ridurre race condition in scenari di richieste concorrenti.
 
 #### Tre modalità di decisione
@@ -992,7 +996,7 @@ Content-Type: application/json
 python examples/avvia_demo.py [--porta 8765] [--scenario conflitto_porta] [--modello Brain=mistral:ministral-8b-latest]
 ```
 
-Crea (azzerandolo) il database dedicato `demo.db`, vi mette lo scenario scelto e avvia il server su `http://127.0.0.1:8765/demo`. La pagina, servita da `GET /demo` (si disattiva con `[demo] pagina_web = 0` in `configurazione.toml`), mostra l'albero degli agenti che si illumina nodo dopo nodo, i dispositivi, il registro eventi, i passi del grafo e, quando il grafo si ferma, la richiesta all'operatore con i pulsanti Approva, Respingi e Override (quest'ultimo richiede la chiave del `primario`) e il timer. Ogni nodo è una chiamata reale al modello configurato nel `.env`. La chiave API si inserisce in alto nella pagina (il lanciatore la passa al browser dal `.env`). È lo stesso flusso che un tuo client può ottenere con `POST /graph/run/stream` e `POST /graph/resume/stream`.
+Crea (azzerandolo) lo schema dedicato `demo` nel database di `LANGBRAIN_DB_URL` (i tuoi dati non vengono toccati), vi mette lo scenario scelto e avvia il server su `http://127.0.0.1:8765/demo`. La pagina, servita da `GET /demo` (si disattiva con `[demo] pagina_web = 0` in `configurazione.toml`), mostra l'albero degli agenti che si illumina nodo dopo nodo, i dispositivi, il registro eventi, i passi del grafo e, quando il grafo si ferma, la richiesta all'operatore con i pulsanti Approva, Respingi e Override (quest'ultimo richiede la chiave del `primario`) e il timer. Ogni nodo è una chiamata reale al modello configurato nel `.env`. La chiave API si inserisce in alto nella pagina (il lanciatore la passa al browser dal `.env`). È lo stesso flusso che un tuo client può ottenere con `POST /graph/run/stream` e `POST /graph/resume/stream`.
 
 ### Smoke test dell'API
 
@@ -1000,11 +1004,11 @@ Su un server in esecuzione: [`API_SMOKE_TEST.md`](API_SMOKE_TEST.md) (Bash con `
 
 ### Scenari di dati riproducibili
 
-Per ripartire da un database pulito con dati coerenti (agenti, storico, conflitti) usa lo script [`examples/crea_scenario.py`](../examples/crea_scenario.py), che **elimina e ricrea tutte le tabelle** del database indicato dopo aver fatto una copia di sicurezza (`<nome>.backup-<data>.db`, ignorata da git):
+Per ripartire da un database pulito con dati coerenti (agenti, storico, conflitti) usa lo script [`examples/crea_scenario.py`](../examples/crea_scenario.py), che **elimina e ricrea tutte le tabelle** del database indicato (fai prima un backup con `pg_dump` se i dati ti servono):
 
 ```bash
-python examples/crea_scenario.py --scenario base --si                 # database di DB_PATH (dal .env)
-python examples/crea_scenario.py --db /tmp/prova.db --scenario conflitto_porta --si
+python examples/crea_scenario.py --scenario base --si                 # database di LANGBRAIN_DB_URL (dal .env)
+python examples/crea_scenario.py --schema prova --scenario conflitto_porta --si   # uno schema dedicato: i dati veri non si toccano
 python examples/crea_scenario.py --scenario base --modello Brain=mistral --modello organ_security=mistral:ministral-8b-latest --si
 ```
 

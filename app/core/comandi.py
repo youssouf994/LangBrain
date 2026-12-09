@@ -253,7 +253,7 @@ async def _tenta(
                                   azione_decisione=f"REJECTED_{azione}")
 
         # 5. Azionamento
-        comando = await comanda_tool(tool, target, valore)
+        comando = await comanda_tool(tool, target, valore, command_id=command_id)
         if not comando["success"]:
             stato = _stato_da_errore_tool(comando.get("error_type"))
             return await concludi(stato, comando["response"], azione_decisione=f"TOOL_ERROR_{azione}")

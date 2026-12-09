@@ -2,6 +2,36 @@
 
 ## Unreleased
 
+### Every command goes through `comanda_tool` (2026-12-09)
+
+- **No more bypasses.** `execute_tool_safely` and `force_execute_tool` (`app/tools/motor_control.py`), `POST /events/seed-conflict` and
+  `POST /events/unblock` used to call `set_tool_value` directly, skipping the circuit breaker, metrics, timeout and physical
+  state. They now use `comanda_tool`; a device error comes back as an outcome (the two endpoints answer 502 with the
+  `comanda_tool` result) instead of an exception.
+- **`command_id` born in one place.** `comanda_tool(..., command_id=None)` sets it (a new UUID when missing) in a context
+  variable for the duration of the command (`contesto.command_id_corrente()`). The HTTP adapter uses it for `Idempotency-Key`
+  and the body `command_id`, so the id of a decision in `comandi.py` is the one the gateway receives.
+- **No hard-coded command in the macro check.** `check_body_status` no longer sets `ac_living_room` to `24°C` when the LLM
+  answers `MACRO_ADJUSTMENT_REQUIRED`: the result stays in the messages, and the domain decides what to command.
+
+### SQLite removed: Postgres only (2026-12-09)
+
+**Breaking.** The database is always Postgres, given by `LANGBRAIN_DB_URL`. Reason: the upcoming device adapters need features
+(connections held by one process, shared state, continuous reconciliation) that are written and tested once, for one backend.
+
+- **Code.** `app/core/archivio.py` has no SQLite branch; `LANGBRAIN_DB_BACKEND` is gone. A file path, `sqlite://`,
+  `LANGBRAIN_DB_BACKEND=sqlite` or a file `DB_PATH` left in `.env` stop the start-up with a message that names the variable.
+  The LangGraph checkpointer is `AsyncPostgresSaver` only. `aiosqlite`, `langgraph-checkpoint-sqlite` and `sqlite-vec` left the dependencies.
+- **Demos and scenarios.** They use a dedicated schema instead of a separate file (`archivio.url_con_schema`, `?lb_schema=`):
+  `examples/avvia_demo.py --schema`, `examples/crea_scenario.py --schema | --db URL`. The scenario script no longer copies the
+  database file: back up with `pg_dump`.
+- **Docker.** `docker-compose.yml` starts a `postgres` service (volume `langbrain_pg`, port only on `127.0.0.1:55432` for
+  development) and requires `LANGBRAIN_PG_PASSWORD`. The app inside the compose uses `LANGBRAIN_DOCKER_DB_URL` when set.
+- **Tests.** The whole suite needs `TEST_PG_URL` (every temporary database is a schema); the tests that opened the SQLite file now
+  use `tests/db_diretto.py`. CI: the SQLite job is gone, the Postgres job runs on Python 3.12 and 3.14 with the migration check.
+- **Migrating an existing SQLite database**: there is no automatic copy. Start Postgres, run `alembic upgrade head`, then move the
+  rows you need (for example with `pgloader`). `docs/ROLLBACK.md` is removed.
+
 ### Production blockers (2026-11-16)
 
 Four known blockers addressed. Not yet proven on real hardware: the HTTP adapter is tested against a simulated transport only.

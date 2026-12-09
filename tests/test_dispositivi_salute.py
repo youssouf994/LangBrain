@@ -70,7 +70,7 @@ class SaluteTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(s["model_provider"]["provider"])
 
     async def test_database_irraggiungibile_non_solleva(self):
-        stato = await salute.stato_database(os.path.join(tempfile.gettempdir(), "nessuna", "cartella", "x.db"))
+        stato = await salute.stato_database("postgresql://u:p@127.0.0.1:1/nessuno")  # nessun server su quella porta
         self.assertEqual(stato, {"status": "error"})
 
     async def test_la_versione_del_nucleo_e_quella_dichiarata(self):
