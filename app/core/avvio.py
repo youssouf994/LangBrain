@@ -2,7 +2,7 @@
 Controlli all'avvio: se la configurazione è incompleta il processo si ferma subito con un messaggio chiaro, invece di
 partire e fallire alla prima richiesta (o, peggio, di partire con l'API aperta a chiunque).
 
-  - database: `LANGBRAIN_DB_BACKEND=postgres` richiede `LANGBRAIN_DB_URL` (vedi `app/core/archivio.py`);
+  - database: serve `LANGBRAIN_DB_URL` con un URL Postgres (vedi `app/core/archivio.py`; SQLite non è più supportato);
   - chiave API: con `LANGBRAIN_REQUIRE_API_KEY=1` serve almeno una chiave configurata (vedi `app/core/ruoli.py`).
 """
 

@@ -109,7 +109,7 @@ CORE_FIELDS: tuple[Field, ...] = (
     env_field("API_KEY_MEDICO_DI_GUARDIA", "access", "secret"),
     env_field("API_KEY_PRIMARIO", "access", "secret"),
     env_field("API_KEY", "access", "secret"),
-    env_field("DB_PATH", "runtime", default="langbrain.db", restart=True),
+    env_field("LANGBRAIN_DB_URL", "runtime", "secret", restart=True),
     env_field("FLAG_TTL_MINUTES", "runtime", "int", "60", minimum=1, restart=True),
     # ---- configurazione.toml
     cfg_field("general", "generale", "language", "lingua", "general", "choice", _DEFAULTS.lingua, choices=("it", "en")),

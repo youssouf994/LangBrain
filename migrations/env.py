@@ -38,7 +38,6 @@ def _esegui(connessione) -> None:
         target_metadata=target_metadata,
         include_object=_includi,
         compare_type=True,
-        render_as_batch=connessione.dialect.name == "sqlite",
     )
     with context.begin_transaction():
         context.run_migrations()
@@ -50,7 +49,7 @@ async def _esegui_con_motore() -> None:
 
 
 def _offline() -> None:
-    context.configure(url=archivio.url_database().replace("+aiosqlite", "").replace("+asyncpg", ""),
+    context.configure(url=archivio.url_database().replace("+asyncpg", ""),
                       target_metadata=target_metadata, literal_binds=True, include_object=_includi)
     with context.begin_transaction():
         context.run_migrations()

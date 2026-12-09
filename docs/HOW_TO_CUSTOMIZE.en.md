@@ -34,8 +34,8 @@ the browser, then `[general] language`. To change a label, edit the file: the pa
 
 ### Tests and security scan
 
-- `python -m pytest tests` runs the whole suite on temporary databases and without calling real LLMs: no test can touch
-  `langbrain.db` or the database of `.env`. `tests/test_all.py` is the general regression (utilities, database, tools,
+- `python -m pytest tests` runs the whole suite on a test Postgres (`TEST_PG_URL`, every temporary database is a schema:
+  see `CONTRIBUTING.md`) and without calling real LLMs: no test can touch the database of `.env`. `tests/test_all.py` is the general regression (utilities, database, tools,
   MAO, agents, API, HITL, hierarchy, medical agents); the only test with a real model is off and is enabled with
   `RUN_LLM_TESTS=1 python -m pytest tests/test_all.py -k Reale` (it uses the keys of `.env`).
 - `scripts/scansione_sicurezza.sh` looks for secrets and known vulnerabilities before publishing: it checks that `.env`
@@ -234,7 +234,7 @@ The smoke-test scripts send the header when the environment variable `API_KEY` i
 ### Several people at once: workers
 
 `python -m uvicorn app.api.main:app` runs one process. To serve several people at the same time start the API with
-more processes (workers) that share the port and the SQLite database:
+more processes (workers) that share the port and the database:
 
 ```bash
 python -m app.serve                              # workers: LANGBRAIN_WORKERS, otherwise "auto" (one per CPU, at most 4)
@@ -243,15 +243,14 @@ python -m app.serve --workers 4 --host 0.0.0.0 --port 8000
 
 With more than one worker (`app/core/multiprocesso.py`):
 
-- **Background tasks run in one process at a time** (a lease on SQLite: if that process dies another takes over within a few
+- **Background tasks run in one process at a time** (a lease in the database: if that process dies another takes over within a few
   seconds): the HITL timer sweeper and the tasks of the installed nodes, for example reading a mailbox.
 - **What used to live only in the memory of one process is shared:** the runtime HITL configuration (`POST /hitl/config`),
   the value of the simulated effectors, the ON/OFF switches of a node's tools and the compiled graph (an agent created in
   one process is seen by the others at their next request).
 - **Operations on the same resource exclude each other across processes** (the HITL operations on one graph thread; a node can
   use `multiprocesso.blocco(name)` for its own resources).
-- SQLite runs in WAL mode (readers do not block the writer) with a 30 s wait on a busy file; the startup migrations are
-  done by one process at a time.
+- The startup migrations are done by one process at a time.
 - **Restart app** from `/config` works with workers: the process that receives the request leaves a file, the supervisor stops
   all the processes and starts again (in Docker it exits and the container policy restarts it).
 - With one worker (the default of `python -m uvicorn`) nothing of this touches the database: behaviour and tests are as before.
@@ -266,12 +265,17 @@ the full log.
 ### Start with Docker Compose
 
 ```powershell
-Copy-Item .env.example .env
+Copy-Item .env.example .env      # set at least LANGBRAIN_PG_PASSWORD (the password of the compose Postgres)
 docker compose up --build
 ```
 
+The compose starts two services: `postgres` (the database, data in the `langbrain_pg` volume, port published only on
+`127.0.0.1:55432` for development outside Docker) and `langbrain`, which starts when the database is ready. Without
+`LANGBRAIN_PG_PASSWORD` the compose refuses to start. For an external or managed Postgres set `LANGBRAIN_DOCKER_DB_URL`
+(the URL used by the app inside the compose; `LANGBRAIN_DB_URL` in `.env` is for the app started outside Docker).
+
 The service is published on `http://127.0.0.1:8000` by default. Change the host port with `LANGBRAIN_PORT` in `.env`.
-SQLite is kept in the Docker volume `langbrain_data`. The container starts `python -m app.serve`: `LANGBRAIN_WORKERS`
+The container starts `python -m app.serve`: `LANGBRAIN_WORKERS`
 (default `auto`, at most 4) sets the number of processes, see "Several people at once: workers" above.
 
 To stop the service:
@@ -280,7 +284,7 @@ To stop the service:
 docker compose down
 ```
 
-To also delete the SQLite volume, only when you want to delete the data for good:
+To also delete the database volume, only when you want to delete the data for good:
 
 ```powershell
 docker compose down --volumes
@@ -842,7 +846,7 @@ worked. A fault is never logged as an action performed, but as `TOOL_ERROR_<acti
 4. The Brain, last instance, pauses the graph with a `tool_failure_human_intervention` interrupt (payload with
    device, outcome, diagnosis and attempts). The operator answers with `POST /graph/resume`: `OVERRIDE` with a
    directive in natural language in the `reasoning` field, or any other decision to acknowledge. The interrupt
-   survives restarts because the checkpointer is on SQLite.
+   survives restarts because the checkpointer is in the database.
 
 To try the flow without hardware use `POST /tools/{device_id}/fault`.
 
@@ -1068,7 +1072,7 @@ is `max_wait_seconds` of `POST /hitl/config` if set (`null` clears it and the de
 - **`reject`**: the request is rejected automatically (no physical action is performed).
 
 A `SISTEMA` decision can also be sent by hand with `POST /graph/resume`. If the operator answers in time the timer
-closes; a resume after the expiry answers `409`. Deadlines are on SQLite (table `hitl_scadenze`) and survive restarts
+closes; a resume after the expiry answers `409`. Deadlines are in the database (table `hitl_scadenze`) and survive restarts
 together with the interrupts. With the timer off `max_wait_seconds` is only metadata and is shown in the payload as
 maximum wait.
 
@@ -1080,7 +1084,7 @@ When the run reaches a protected point:
 3. Resume with `POST /graph/resume`, choosing one of three modes (for `llm_failure_human_intervention` and
    `tool_failure_human_intervention` interrupts the rules of their sections apply).
 
-The checkpointer is persistent on SQLite (`AsyncSqliteSaver`, tables `checkpoints`/`writes` in the `DB_PATH` file):
+The checkpointer is persistent on Postgres (`AsyncPostgresSaver`, tables `checkpoints`/`checkpoint_writes`/`checkpoint_blobs` in the application database):
 threads and pending HITL interrupts survive restarts and recompilations. It is opened in the lifespan
 (`apri_checkpointer()`) and passed to `build_graph(..., checkpointer=...)`; without a checkpointer `build_graph` uses a
 volatile `MemorySaver` (tests and demos only). `DELETE /system/reset` also deletes the persisted threads. The HITL
@@ -1165,7 +1169,7 @@ Content-Type: application/json
 python examples/avvia_demo.py [--porta 8765] [--scenario conflitto_porta] [--modello Brain=mistral:ministral-8b-latest]
 ```
 
-It creates (resetting it) the dedicated database `demo.db`, loads the chosen scenario and starts the server on
+It creates (resetting it) the dedicated schema `demo` in the database of `LANGBRAIN_DB_URL` (your data is untouched), loads the chosen scenario and starts the server on
 `http://127.0.0.1:8765/demo`. The page, served by `GET /demo` (switched off with `[demo] web_page = 0`), shows the tree
 of agents lighting up node after node, the devices, the event log, the steps of the graph and, when the graph stops,
 the request to the operator with the Approve, Reject and Override buttons (the latter needs the admin key) and the
@@ -1186,11 +1190,11 @@ the one of `examples/avvia_demo.py`), not to the server with your data. If `API_
 
 To start again from a clean database with consistent data (agents, history, conflicts) use
 [`examples/crea_scenario.py`](../examples/crea_scenario.py), which **drops and recreates every table** of the given
-database after a backup copy (`<name>.backup-<date>.db`, ignored by git):
+database (back it up first with `pg_dump` if you need the data):
 
 ```bash
-python examples/crea_scenario.py --scenario base --si                 # database of DB_PATH (from .env)
-python examples/crea_scenario.py --db /tmp/test.db --scenario conflitto_porta --si
+python examples/crea_scenario.py --scenario base --si                 # database of LANGBRAIN_DB_URL (from .env)
+python examples/crea_scenario.py --schema prova --scenario conflitto_porta --si   # a dedicated schema: real data untouched
 python examples/crea_scenario.py --scenario base --modello Brain=mistral --modello organ_security=mistral:ministral-8b-latest --si
 ```
 

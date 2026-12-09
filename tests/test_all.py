@@ -1,7 +1,7 @@
 """
 Regressione generale di LangBrain.
 
-Ogni controllo è un test pytest a sé, isolato dagli altri: database SQLite temporaneo con lo schema creato,
+Ogni controllo è un test pytest a sé, isolato dagli altri: database temporaneo (uno schema Postgres) con lo schema creato,
 registro dei tool ripulito a ogni test, nessuna chiamata reale a un LLM. Una prova con un modello vero è
 disponibile ma disattivata: `RUN_LLM_TESTS=1 python -m pytest tests/test_all.py -k reale`.
 
@@ -12,7 +12,6 @@ gerarchia, agenti medici, override); le funzionalità più recenti hanno i propr
 import asyncio
 import json
 import os
-from sqlite_chiusura import connetti
 import sys
 import tempfile
 import unittest
@@ -23,6 +22,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+from db_diretto import colonne, connetti, indici, tabelle
 from fastapi import HTTPException
 
 from app.agents.agent_climate import ClimateAgent
@@ -106,10 +106,8 @@ class UtilitaTest(unittest.TestCase):
 
 class DatabaseTest(BaseTest):
     async def test_init_db_crea_le_tabelle_e_l_indice(self):
-        tabelle = {r[0] for r in self.righe("SELECT name FROM sqlite_master WHERE type = 'table'")}
-        indici = {r[0] for r in self.righe("SELECT name FROM sqlite_master WHERE type = 'index'")}
-        self.assertTrue({"events", "readings"} <= tabelle)
-        self.assertIn("idx_events_target_ts", indici)
+        self.assertTrue({"events", "readings"} <= tabelle(self.db))
+        self.assertIn("idx_events_target_ts", indici(self.db, "events"))
 
     async def test_init_db_e_idempotente_e_non_semina_dati_di_prova_per_default(self):
         await Database(self.db).init_db()
@@ -127,14 +125,12 @@ class DatabaseTest(BaseTest):
     async def test_un_database_con_lo_schema_vecchio_viene_migrato(self):
         vecchio = os.path.join(self._cartella.name, "vecchio.db")
         with connetti(vecchio) as db:
-            db.execute("""CREATE TABLE events (event_id INTEGER PRIMARY KEY AUTOINCREMENT, actor TEXT NOT NULL, action TEXT NOT NULL,
-                          target TEXT NOT NULL, reasoning TEXT, timestamp DATETIME DEFAULT CURRENT_TIMESTAMP, escalated BOOLEAN DEFAULT 0)""")
+            db.execute("""CREATE TABLE events (event_id SERIAL PRIMARY KEY, actor TEXT NOT NULL, action TEXT NOT NULL,
+                          target TEXT NOT NULL, reasoning TEXT, timestamp TIMESTAMP DEFAULT CURRENT_TIMESTAMP, escalated INTEGER DEFAULT 0)""")
 
         await Database(vecchio).init_db()
 
-        with connetti(vecchio) as db:
-            colonne = {r[1] for r in db.execute("PRAGMA table_info(events)")}
-        self.assertTrue({"old_value", "new_value"} <= colonne)
+        self.assertTrue({"old_value", "new_value"} <= colonne(vecchio, "events"))
 
     async def test_registrazione_e_lettura_degli_eventi(self):
         log = self.log(target=["all"], frequency=240)

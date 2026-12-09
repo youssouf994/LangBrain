@@ -223,7 +223,7 @@ class TimerAttivoTest(BaseTimerTest):
             for _ in range(100):
                 await asyncio.sleep(0.02)
                 # Il ciclo ha finito quando il grafo è ripreso E la scadenza è stata registrata e tolta (ultimo passo): cancellarlo
-                # prima lascerebbe una scrittura a metà e, su Windows, il file SQLite aperto alla pulizia della cartella.
+                # prima lascerebbe una scrittura a metà.
                 if not await self.in_pausa() and not await self.gestore.elenco():
                     break
             compito.cancel()

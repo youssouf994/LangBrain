@@ -15,6 +15,7 @@ import os
 import signal
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
@@ -47,9 +48,12 @@ subprocess.Popen(comando)
 
 
 def file_richiesta() -> Path:
-    """Il file con cui un processo chiede il riavvio al supervisore (accanto al database)."""
-    from app.db.database import DB_PATH
-    return Path(DB_PATH).resolve().with_suffix(".restart")
+    """
+    Il file con cui un processo chiede il riavvio al supervisore: nella cartella temporanea, con il pid del supervisore nel
+    nome (due istanze sulla stessa macchina non si scambiano le richieste). Lo calcola solo il supervisore (`app.serve`); i
+    worker lo ricevono in `LANGBRAIN_RESTART_FLAG`.
+    """
+    return Path(tempfile.gettempdir()) / f"langbrain-{os.getpid()}.restart"
 
 
 def in_docker() -> bool:

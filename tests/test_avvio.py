@@ -1,4 +1,4 @@
-"""Controlli all'avvio: backend del database e chiave API richiesta."""
+"""Controlli all'avvio: database (solo Postgres) e chiave API richiesta."""
 
 import os
 import unittest
@@ -12,7 +12,8 @@ CHIAVI = ("API_KEY", "API_KEY_PRIMARIO", "API_KEY_ADMIN", "API_KEY_MEDICO_DI_GUA
 
 def _ambiente(**valori):
     base = {k: "" for k in CHIAVI}
-    base.update({"LANGBRAIN_REQUIRE_API_KEY": "", "LANGBRAIN_DB_BACKEND": "", "LANGBRAIN_DB_URL": ""})
+    # LANGBRAIN_DB_URL resta quello dei test (lo schema di prova, vedi tests/conftest.py): è obbligatorio.
+    base.update({"LANGBRAIN_REQUIRE_API_KEY": "", "LANGBRAIN_DB_BACKEND": ""})
     base.update(valori)
     return mock.patch.dict(os.environ, base)
 
@@ -35,8 +36,8 @@ class AvvioTest(unittest.TestCase):
         with _ambiente(LANGBRAIN_REQUIRE_API_KEY="0"):
             avvio.verifica_avvio()
 
-    def test_postgres_senza_url_e_rifiutato(self):
-        with _ambiente(LANGBRAIN_DB_BACKEND="postgres"):
+    def test_senza_url_del_database_l_avvio_e_rifiutato(self):
+        with _ambiente(LANGBRAIN_DB_URL=""):
             with self.assertRaisesRegex(avvio.ErroreAvvio, "LANGBRAIN_DB_URL"):
                 avvio.verifica_avvio()
 
@@ -57,6 +58,25 @@ class AvvioTest(unittest.TestCase):
         with _ambiente(LANGBRAIN_REQUIRE_API_KEY="1"):
             with self.assertRaises(avvio.ErroreAvvio):
                 asyncio.run(prova())
+
+    def test_backend_sqlite_rimasto_nel_env_rifiuta_l_avvio(self):
+        with _ambiente(LANGBRAIN_DB_BACKEND="sqlite"):
+            with self.assertRaisesRegex(avvio.ErroreAvvio, "SQLite non è più supportato"):
+                avvio.verifica_avvio()
+
+
+class FileDiRiavvioTest(unittest.TestCase):
+    def test_il_file_di_riavvio_sta_nella_cartella_temporanea_e_non_dipende_dal_database(self):
+        # Era "accanto al file SQLite" (DB_PATH): senza SQLite `python -m app.serve` falliva all'avvio.
+        import tempfile
+        from pathlib import Path
+
+        from app.core import riavvio
+
+        with mock.patch("app.db.database.DB_PATH", None):
+            file = riavvio.file_richiesta()
+        self.assertEqual(file.parent, Path(tempfile.gettempdir()))
+        self.assertEqual(file.name, f"langbrain-{os.getpid()}.restart")
 
 
 if __name__ == "__main__":

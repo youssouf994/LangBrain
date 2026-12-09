@@ -1,5 +1,5 @@
 """
-Schema del database del core (SQLAlchemy Core): lo stesso su SQLite e su Postgres.
+Schema del database del core (SQLAlchemy Core), su Postgres.
 
 Le colonne mantengono i tipi di sempre (`escalated` resta 0/1, i testi restano testi) così le risposte dell'API non cambiano.
 Il timestamp degli eventi e dei segnali è UTC; `come_testo` lo riporta al formato storico `YYYY-MM-DD HH:MM:SS`.
@@ -60,7 +60,6 @@ events = Table(
     Column("approval_id", Text),
     Index("idx_events_target_ts", "target", text("timestamp DESC")),
     Index("idx_events_correlation", "correlation_id"),
-    sqlite_autoincrement=True,
 )
 
 signals = Table(
@@ -71,7 +70,6 @@ signals = Table(
     Column("value", Float, nullable=False),
     Column("unit", Text, nullable=False),
     Column("timestamp", DateTime, default=adesso_utc, server_default=func.current_timestamp()),
-    sqlite_autoincrement=True,
 )
 
 # Nome storico della tabella dei segnali: accettato come alias (vuoto e non usato) finché esistono i vecchi test.
@@ -83,7 +81,6 @@ readings = Table(
     Column("value", Float, nullable=False),
     Column("unit", Text, nullable=False),
     Column("timestamp", DateTime, default=adesso_utc, server_default=func.current_timestamp()),
-    sqlite_autoincrement=True,
 )
 
 # Esecuzioni dei nodi del grafo (traccia per le statistiche di `GET /graph/stats`)
@@ -99,7 +96,6 @@ node_runs = Table(
     Column("detail", Text, nullable=False, server_default=text("''")),
     Index("idx_node_runs_run", "run_id", "run_no"),
     Index("idx_node_runs_started", "started_at"),
-    sqlite_autoincrement=True,
 )
 
 # Bus degli eventi in tempo reale (vedi `app/core/bus_eventi.py`): l'id cresce sempre e non viene mai riusato.
@@ -111,7 +107,6 @@ stream_events = Table(
     Column("apartment_id", Text, nullable=False, server_default=text("''")),
     Column("correlation_id", Text),
     Column("data", Text, nullable=False, server_default=text("'{}'")),
-    sqlite_autoincrement=True,
 )
 
 # Richieste già eseguite, per l'idempotenza (vedi `app/core/idempotenza.py`): una riga per (ambito, chiave).

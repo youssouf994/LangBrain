@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 
-import aiosqlite
+from db_diretto import connetti
 
 from app.db.database import Database
 from app.graph.state import FINESTRA_SEGNALI_ORE, filtra_segnali, finestra_segnali_ore, reduce_readings
@@ -55,10 +55,9 @@ class SignalTableTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.system.get_recent_signals(receptor_id="ac"), [])
 
     async def test_window_excludes_old_rows(self):
-        async with aiosqlite.connect(self.db_path) as db:
-            await db.execute("INSERT INTO signals (receptor_id, agent_owner, value, unit, timestamp) "
-                             "VALUES ('temp', 'x', 1, 'C', '2000-01-01 00:00:00')")
-            await db.commit()
+        with connetti(self.db_path) as db:
+            db.execute("INSERT INTO signals (receptor_id, agent_owner, value, unit, timestamp) "
+                       "VALUES ('temp', 'x', 1, 'C', '2000-01-01 00:00:00')")
         await self.system.record_signals([_signal(0)])
         self.assertEqual(len(await self.system.get_recent_signals(hours=1)), 1)
         self.assertEqual(await self.system.record_signals([]), 0)

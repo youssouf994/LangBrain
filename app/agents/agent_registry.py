@@ -180,7 +180,7 @@ def valida_registro(configs: list[dict[str, Any]]) -> list[dict[str, Any]]:
 class AgentRegistry:
     """
     Registro Singleton per il provisioning dinamico di sotto-agenti a N livelli.
-    Memorizza la configurazione degli agenti nel database (SQLite o Postgres) e li istanzia on-demand.
+    Memorizza la configurazione degli agenti nel database e li istanzia on-demand.
     """
 
     def __init__(self, db_path: str = DB_PATH):

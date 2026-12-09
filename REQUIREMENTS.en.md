@@ -10,7 +10,7 @@ A demonstration LangGraph boilerplate aimed at general developers and indie hack
 
 - **Agent Framework**: LangGraph
 - **API Server**: FastAPI (graph streaming with Server-Sent Events; WebSocket not implemented)
-- **Database**: SQLite for the boilerplate (schema easily migrated to Postgres)
+- **Database**: Postgres (SQLAlchemy Core, Alembic migrations)
 - **Containerization**: Docker & Docker Compose
 
 ## Conceptual Architecture
@@ -66,7 +66,7 @@ Unregistered devices are automatically created as an `IoTDeviceTool` with an `OF
 
 ## Data Models & DB
 
-### DB Schema (SQLite)
+### DB Schema (Postgres)
 
 - `events`: `event_id` (PK), `actor`, `action`, `target`, `old_value`, `new_value`, `reasoning`, `timestamp`, `escalated` (bool). Indexes on `target` and `timestamp`.
 - `readings`: `reading_id` (PK), `sensor_id`, `agent_owner`, `value`, `unit`, `timestamp`.
@@ -106,7 +106,7 @@ LangBrain/
 │   │   ├── base_agent.py           # Common DNA of every agent (apply state, priority, escalation)
 │   │   ├── agent_climate.py        # Native Climate agent
 │   │   ├── dynamic_agent.py        # Runtime-configurable dynamic agent (Levels 1..N)
-│   │   ├── agent_registry.py       # Hierarchical registry on SQLite
+│   │   ├── agent_registry.py       # Hierarchical registry in the database
 │   │   └── medical_agents.py       # Physiological agents (Cardiovascular, Respiratory)
 │   ├── core/
 │   │   ├── configurazione.py       # Reads and validates configurazione.toml
@@ -129,13 +129,13 @@ LangBrain/
 │   │   ├── event_log.py            # Nervous system: event audit log and unblocks
 │   │   └── tool_wrapper.py         # Actuation with priority check and override
 │   ├── db/
-│   │   ├── database.py             # SQLite schema (events, readings, ...)
+│   │   ├── database.py             # Schema initialisation (events, readings, ...)
 │   │   └── scenario.py             # Reproducible data scenarios
 │   ├── api/
 │   │   └── main.py                 # FastAPI REST API (graph, streaming, HITL, agents, tools, events)
 │   ├── static/
 │   │   └── demo_grafo.html         # "Graph in action" page, served on GET /demo
-│   └── checkpointer.py             # Persistent LangGraph checkpointer on SQLite
+│   └── checkpointer.py             # Persistent LangGraph checkpointer on Postgres
 ├── examples/
 │   ├── avvia_demo.py               # Server + sample scenario + graph web page
 │   ├── crea_scenario.py            # Resets a database and creates a sample scenario

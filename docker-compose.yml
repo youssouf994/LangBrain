@@ -1,5 +1,27 @@
 services:
+  # Il database di LangBrain. La porta è pubblicata solo su 127.0.0.1 (mai sulla rete), per l'app avviata fuori da
+  # Docker durante lo sviluppo: `docker compose up -d postgres` e LANGBRAIN_DB_URL nel .env (vedi .env.example).
+  postgres:
+    image: postgres:16
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${LANGBRAIN_PG_PORT:-55432}:5432"
+    environment:
+      POSTGRES_USER: langbrain
+      POSTGRES_DB: langbrain
+      POSTGRES_PASSWORD: "${LANGBRAIN_PG_PASSWORD:?imposta LANGBRAIN_PG_PASSWORD nel .env (password del Postgres del compose)}"
+    volumes:
+      - langbrain_pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U langbrain -d langbrain"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
   langbrain:
+    depends_on:
+      postgres:
+        condition: service_healthy
     build:
       context: .
       dockerfile: Dockerfile
@@ -9,10 +31,9 @@ services:
     ports:
       - "${LANGBRAIN_PORT:-8000}:8000"
     environment:
-      DB_PATH: /data/langbrain.db
-      # sqlite (predefinito, volume /data) oppure postgres: con postgres serve LANGBRAIN_DB_URL (postgresql://...).
-      LANGBRAIN_DB_BACKEND: "${LANGBRAIN_DB_BACKEND:-sqlite}"
-      LANGBRAIN_DB_URL: "${LANGBRAIN_DB_URL:-}"
+      # Postgres del compose (servizio `postgres`). Per un Postgres esterno o gestito imposta LANGBRAIN_DOCKER_DB_URL nel .env:
+      # LANGBRAIN_DB_URL del .env vale per l'app avviata fuori da Docker (127.0.0.1), che qui dentro non funzionerebbe.
+      LANGBRAIN_DB_URL: "${LANGBRAIN_DOCKER_DB_URL:-postgresql://langbrain:${LANGBRAIN_PG_PASSWORD}@postgres:5432/langbrain}"
       # 1: il server non parte senza chiave API (consigliato fuori dallo sviluppo locale).
       LANGBRAIN_REQUIRE_API_KEY: "${LANGBRAIN_REQUIRE_API_KEY:-0}"
       # auto: l'app migra il database all'avvio. manuale: non migra e si ferma se è indietro (prima: `alembic upgrade head`).
@@ -26,7 +47,7 @@ services:
       API_KEY_MEDICO_DI_GUARDIA: "${API_KEY_MEDICO_DI_GUARDIA:-}"
       API_KEY_TIROCINANTE: "${API_KEY_TIROCINANTE:-}"
       FLAG_TTL_MINUTES: "${FLAG_TTL_MINUTES:-60}"
-      # Processi (worker) che servono l'API: "auto" = uno per CPU, al massimo 4. Condividono lo stato su SQLite.
+      # Processi (worker) che servono l'API: "auto" = uno per CPU, al massimo 4. Condividono lo stato nel database.
       LANGBRAIN_WORKERS: "${LANGBRAIN_WORKERS:-auto}"
       LANGBRAIN_ACCESS_LOG: "${LANGBRAIN_ACCESS_LOG:-}"
       MAO_TIMEOUT_SECONDS: "${MAO_TIMEOUT_SECONDS:-40}"
@@ -58,8 +79,6 @@ services:
       BRAIN_USER_PROMPT_TEMPLATE: "${BRAIN_USER_PROMPT_TEMPLATE:-}"
     extra_hosts:
       - "host.docker.internal:host-gateway"
-    volumes:
-      - langbrain_data:/data
     healthcheck:
       test:
         - CMD
@@ -72,4 +91,4 @@ services:
       retries: 3
 
 volumes:
-  langbrain_data:
+  langbrain_pg:

@@ -16,12 +16,11 @@ cp .env.example .env                # poi inserisci almeno una chiave di un prov
 
 ## Prima di aprire una pull request
 
-1. `python -m pytest tests` deve passare. I test usano database temporanei e non chiamano LLM reali: un test nuovo
-   non deve dipendere dal tuo `.env` né toccare `langbrain.db`.
-   Per provare anche Postgres: `docker compose -f docker-compose.test.yml up -d`, poi
-   `TEST_PG_URL=postgresql://postgres:prova@localhost:55433/langbrain_test TEST_DATABASE_URL=$TEST_PG_URL python -m pytest tests`
-   (ogni database temporaneo diventa uno schema; la CI lo fa in un job a parte). I test che aprono il file SQLite con
-   `sqlite3` sono elencati in `tests/pg_isolamento.py` e su Postgres si saltano.
+1. La suite deve passare. Gira su un Postgres di prova (`docker compose -f docker-compose.test.yml up -d`), poi
+   `TEST_PG_URL=postgresql://postgres:prova@localhost:55433/langbrain_test TEST_DATABASE_URL=$TEST_PG_URL python -m pytest tests`.
+   Ogni database temporaneo dei test diventa uno schema di quel Postgres (`tests/pg_isolamento.py`); i test non chiamano LLM
+   reali. Un test nuovo non deve dipendere dal tuo `.env` né toccare il tuo database; per guardare dentro il database di un
+   test usa `tests/db_diretto.py`.
 2. Una correzione di bug porta un test che fallisce senza la correzione.
 3. `bash scripts/scansione_sicurezza.sh` non deve trovare segreti né vulnerabilità (servono `gitleaks` e `pip-audit`).
 4. Se cambi comportamento o configurazione, aggiorna `docs/HOW_TO_CUSTOMIZE.md` e, se serve, i README.
@@ -39,7 +38,7 @@ cp .env.example .env                # poi inserisci almeno una chiave di un prov
 
 ## Provare le modifiche a mano
 
-`python examples/avvia_demo.py` avvia il server con uno scenario di prova su un database dedicato (`demo.db`) e apre la
+`python examples/avvia_demo.py` avvia il server con uno scenario di prova in uno schema dedicato del database (`demo`) e apre la
 pagina che mostra il grafo in azione.
 
 ## Nodi costruiti sul core

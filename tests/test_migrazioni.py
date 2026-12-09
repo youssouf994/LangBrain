@@ -14,7 +14,7 @@ from app.db import migrazioni, schema
 from app.db.database import Database
 from app.db.migrazioni import ErroreMigrazioni
 from app.db.scenario import azzera_database
-from tests.sqlite_chiusura import connetti
+from tests.db_diretto import colonne, connetti
 
 
 def _differenze(connessione_sincrona):
@@ -61,15 +61,14 @@ class MigrazioniTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_un_database_di_prima_di_alembic_viene_preso_in_carico_senza_perdere_dati(self):
         with connetti(self.db) as db:
-            db.execute("""CREATE TABLE events (event_id INTEGER PRIMARY KEY AUTOINCREMENT, actor TEXT NOT NULL, action TEXT NOT NULL,
-                          target TEXT NOT NULL, reasoning TEXT, timestamp DATETIME DEFAULT CURRENT_TIMESTAMP, escalated BOOLEAN DEFAULT 0)""")
+            db.execute("""CREATE TABLE events (event_id SERIAL PRIMARY KEY, actor TEXT NOT NULL, action TEXT NOT NULL,
+                          target TEXT NOT NULL, reasoning TEXT, timestamp TIMESTAMP DEFAULT CURRENT_TIMESTAMP, escalated INTEGER DEFAULT 0)""")
             db.execute("INSERT INTO events (actor, action, target, reasoning) VALUES ('a', 'X', 't', 'prima')")
         await Database(self.db).init_db()
         self.assertEqual(await self.revisione(), migrazioni.revisione_attesa())
         with connetti(self.db) as db:
-            colonne = {r[1] for r in db.execute("PRAGMA table_info(events)")}
             righe = db.execute("SELECT actor, reasoning FROM events").fetchall()
-        self.assertTrue({"old_value", "new_value", "correlation_id", "outcome"} <= colonne)
+        self.assertTrue({"old_value", "new_value", "correlation_id", "outcome"} <= colonne(self.db, "events"))
         self.assertEqual(righe, [("a", "prima")])
 
     async def test_la_tabella_dello_stato_fisico_creata_prima_della_migrazione_non_la_rompe(self):

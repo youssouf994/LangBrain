@@ -108,7 +108,7 @@ async def run_agent_loop(health_check_interval: float = 30.0, max_iterations: in
     # 1. Inizializzazione DB
     db = Database()
     await db.init_db()
-    logger.info("Database SQLite inizializzato.")
+    logger.info("Database inizializzato.")
 
     # 2. Tool condivisi (singleton, già pronti grazie a build_graph)
     graph, shared_tools = build_graph()

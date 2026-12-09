@@ -2,15 +2,13 @@ FROM python:3.12-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    PIP_NO_CACHE_DIR=1 \
-    DB_PATH=/data/langbrain.db
+    PIP_NO_CACHE_DIR=1
 
 WORKDIR /app
 
 RUN groupadd --system langbrain \
     && useradd --system --gid langbrain --home-dir /app langbrain \
-    && mkdir -p /data \
-    && chown -R langbrain:langbrain /app /data
+    && chown -R langbrain:langbrain /app
 
 # Versioni esatte di tutte le dipendenze (requirements.lock): la build è riproducibile.
 COPY requirements.txt requirements.lock ./

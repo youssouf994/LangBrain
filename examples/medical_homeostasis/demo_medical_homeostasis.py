@@ -15,7 +15,12 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
 # Database dedicato alla demo: i tuoi dati non vengono toccati. Va impostato prima di importare l'applicazione.
-os.environ.setdefault("DB_PATH", str(ROOT / "demo_medica.db"))
+from dotenv import load_dotenv  # noqa: E402
+
+load_dotenv(ROOT / ".env")
+from app.core import archivio  # noqa: E402
+
+os.environ["DB_PATH"] = archivio.url_con_schema("demo_medica")  # schema dedicato nel database di LANGBRAIN_DB_URL
 
 from app.agents.agent_registry import AgentRegistry
 from examples.medical_homeostasis.medical_agents import CardiovascularOrganAgent, RespiratoryOrganAgent

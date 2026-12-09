@@ -1,7 +1,7 @@
 # Migrazioni del database
 
 Lo schema del database cambia solo con le migrazioni [Alembic](https://alembic.sqlalchemy.org): `migrations/` (le revisioni), `alembic.ini` (la
-configurazione), `app/db/migrazioni.py` (come l'applicazione le esegue). Valgono uguali su SQLite e su Postgres. L'auto-migrazione di prima
+configurazione), `app/db/migrazioni.py` (come l'applicazione le esegue). Il database è Postgres. L'auto-migrazione di prima
 (aggiunta silenziosa delle colonne mancanti) non c'è più: ora ogni cambio di schema è una revisione scritta, versionata e rivedibile.
 
 ## Come funziona
@@ -12,8 +12,8 @@ configurazione), `app/db/migrazioni.py` (come l'applicazione le esegue). Valgono
 | Revisione `0002` | tabella `device_state` (stato fisico dei dispositivi, [`DISPOSITIVI_REALI.md`](DISPOSITIVI_REALI.md)). |
 | Tabella `alembic_version` | la revisione in cui si trova il database. |
 
-All'avvio `Database.init_db()` porta il database all'ultima revisione, dentro il blocco di avvio (con più processi parte uno alla volta; su
-Postgres c'è in più un blocco consultivo).
+All'avvio `Database.init_db()` porta il database all'ultima revisione, dentro il blocco di avvio (con più processi parte uno alla volta, con in
+più un blocco consultivo di Postgres).
 
 ## Produzione: migrare come passo del deploy
 
@@ -22,7 +22,7 @@ ferma con un messaggio chiaro. Così lo schema cambia in un momento scelto (con 
 `GET /system/migrations` (ruolo `tirocinante`) mostra modo, revisione del database, revisione attesa dal codice e se sono allineate.
 
 ```bash
-# stesso ambiente dell'app: DB_PATH oppure LANGBRAIN_DB_BACKEND=postgres + LANGBRAIN_DB_URL
+# stesso ambiente dell'app: LANGBRAIN_DB_URL
 alembic upgrade head      # porta lo schema all'ultima revisione
 alembic current           # dove si trova adesso
 alembic check             # 0 se lo schema nel codice e quello delle revisioni coincidono
@@ -54,7 +54,7 @@ Regole:
 ## Ripristino
 
 `alembic downgrade -1` annulla l'ultima revisione (la `0001` non si annulla: cancellerebbe i dati). Per tornare a una versione precedente del codice
-dopo una migrazione si ripristina il backup del database: vedi [`ROLLBACK.md`](ROLLBACK.md) per il cambio di backend.
+dopo una migrazione si ripristina il backup del database (`pg_dump` prima di migrare, `pg_restore` per tornare indietro).
 
 ## `examples/crea_scenario.py` e `DELETE /system/reset`
 

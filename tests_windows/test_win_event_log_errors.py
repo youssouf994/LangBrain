@@ -10,9 +10,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
-import aiosqlite
+from db_diretto import connetti
 from fastapi.testclient import TestClient
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import OperationalError, SQLAlchemyError
 
 from app.db.database import Database
 from app.graph.orchestrator import BrainAgent
@@ -50,15 +50,13 @@ class EventLogDatabaseTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.log.mark_resolved("lampada"), 0)
 
     async def test_expiry_skips_only_actions_already_expired_or_resolved(self):
-        async with aiosqlite.connect(self.db_path) as db:
+        with connetti(self.db_path) as db:
             for action in ("REJECTED_ON", "EXPIRED_REJECTED_ON", "RESOLVED_REJECTED_ON"):
-                await db.execute("INSERT INTO events (actor, action, target, old_value, new_value, reasoning, escalated, timestamp) "
-                                 "VALUES ('a', ?, 'lampada', 'x', 'y', 'r', 0, '2000-01-01 00:00:00')", (action,))
-            await db.commit()
+                db.execute("INSERT INTO events (actor, action, target, old_value, new_value, reasoning, escalated, timestamp) "
+                           "VALUES ('a', ?, 'lampada', 'x', 'y', 'r', 0, '2000-01-01 00:00:00')", (action,))
         self.assertEqual(await self.log.expire_old_control_flags(ttl_minutes=1), 1)
-        async with aiosqlite.connect(self.db_path) as db:
-            async with db.execute("SELECT action FROM events ORDER BY action") as cursor:
-                actions = [row[0] for row in await cursor.fetchall()]
+        with connetti(self.db_path) as db:
+            actions = [row[0] for row in db.execute("SELECT action FROM events ORDER BY action").fetchall()]
         # REJECTED_ON expired; the already expired and the resolved ones are left as they are (no EXPIRED_EXPIRED_...).
         self.assertEqual(actions, ["EXPIRED_REJECTED_ON", "EXPIRED_REJECTED_ON", "RESOLVED_REJECTED_ON"])
 
@@ -96,7 +94,7 @@ class BrainClosingErrorsTest(unittest.IsolatedAsyncioTestCase):
         brain = BrainAgent(tools=[tool], sub_agent_names=[])
         brain.event_log.log_event = AsyncMock()
         brain.event_log.get_recent_events = AsyncMock(return_value=[])
-        brain.event_log.mark_resolved = AsyncMock(side_effect=aiosqlite.OperationalError("database is locked"))
+        brain.event_log.mark_resolved = AsyncMock(side_effect=OperationalError("UPDATE", {}, Exception("connessione persa")))
         brain.ask_brain = AsyncMock(return_value="DECISIONE: APPROVA\nMOTIVAZIONE: ok")
         escalation = EscalationItem(source_agent="figlio", target_device="lampada", proposed_action="ON",
                                     reason="prova", conflict_detected=True).model_dump()
@@ -107,7 +105,7 @@ class BrainClosingErrorsTest(unittest.IsolatedAsyncioTestCase):
             risultato = await brain.process(stato, [], [], [escalation])
 
         testo = "\n".join(m.content for m in risultato["messages"])
-        self.assertIn("database is locked", testo)
+        self.assertIn("connessione persa", testo)
         self.assertIn("APPROVATA", testo)
         self.assertEqual(await tool.get_tool_value(), "ON")
 

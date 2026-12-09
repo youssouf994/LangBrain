@@ -6,7 +6,7 @@ esecuzioni dei nodi, i checkpoint...) ci finisce da solo. Chi serve il flusso (u
 riconsegnare ciò che un client ha perso e `flusso` per seguire i nuovi eventi.
 
   - `id`: intero crescente, per istanza, persistito nel database e MAI riusato — nemmeno dopo la pulizia del buffer o un
-    riavvio (colonna autoincrementale: SQLite `AUTOINCREMENT`, Postgres sequenza).
+    riavvio (colonna autoincrementale: sequenza di Postgres).
   - Buffer: gli eventi restano almeno un'ora (`LANGBRAIN_STREAM_BUFFER_ORE`, predefinito 24, minimo 1); la pulizia gira con
     quella della conservazione dei dati (`app/core/conservazione.py`).
   - Tipi: solo i sette del contratto 1.0.4 (`TIPI_EVENTO`); un altro tipo è un errore di programmazione (`ValueError`).

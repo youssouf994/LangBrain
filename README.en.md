@@ -15,18 +15,19 @@ The main demonstration use case is a **smart home**, accompanied by an advanced 
 
 ## 🚀 Quick start
 
-Python 3.12 or newer is required.
+Python 3.12 or newer and Docker (for the Postgres database) are required.
 
 ```bash
 python -m venv venv && source venv/bin/activate    # on Windows: .\venv\Scripts\Activate.ps1
 python -m pip install -r requirements-dev.txt
-cp .env.example .env                               # add at least one LLM provider key
+cp .env.example .env                               # an LLM provider key + the database password (LANGBRAIN_PG_PASSWORD and LANGBRAIN_DB_URL)
+docker compose up -d postgres                      # the database, reachable only from this computer
 python examples/avvia_demo.py                      # sample scenario + "graph in action" page
 ```
 
-The demo creates a dedicated database (`demo.db`, your data is untouched), starts the server and opens `http://127.0.0.1:8765/demo`. Press **Esegui un ciclo** (run a cycle): the hierarchy nodes light up one after another while the agents (real models) reason, events and devices update and, when the Brain asks for approval on the door, you decide with **Approva** (approve) or **Respingi** (reject).
+The demo creates a dedicated schema in the database (`demo`, your data is untouched), starts the server and opens `http://127.0.0.1:8765/demo`. Press **Esegui un ciclo** (run a cycle): the hierarchy nodes light up one after another while the agents (real models) reason, events and devices update and, when the Brain asks for approval on the door, you decide with **Approva** (approve) or **Respingi** (reject).
 
-For the real server: `python -m uvicorn app.api.main:app` (one process), `python -m app.serve` (several processes: the app can be used by several people at the same time) or `docker compose up`. User choices (devices and allowed values, providers and models, HITL, timer) live in [`configurazione.toml`](configurazione.toml), secrets in `.env`. The full guide is [`docs/HOW_TO_CUSTOMIZE.md`](docs/HOW_TO_CUSTOMIZE.md) (in Italian); security and contributions are covered in [`SECURITY.md`](SECURITY.md) and [`CONTRIBUTING.md`](CONTRIBUTING.md).
+For the real server: `python -m uvicorn app.api.main:app` (one process), `python -m app.serve` (several processes: the app can be used by several people at the same time) or `docker compose up`. The database is always Postgres: `LANGBRAIN_DB_URL=postgresql://...` (`docker compose` has its own; a managed Postgres works too). User choices (devices and allowed values, providers and models, HITL, timer) live in [`configurazione.toml`](configurazione.toml), secrets in `.env`. The full guide is [`docs/HOW_TO_CUSTOMIZE.md`](docs/HOW_TO_CUSTOMIZE.md) (in Italian); security and contributions are covered in [`SECURITY.md`](SECURITY.md) and [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 ---
 
@@ -173,19 +174,19 @@ LangBrain/
 ├── configurazione.toml             # User choices: effectors and accepted values, LLM providers, HITL, signals (config.example.toml: English version)
 ├── run_loop.py                     # Event-driven loop with a producer of sensor events
 ├── docker-compose.test.yml         # Throw-away Postgres for the suite (port 55433)
-├── .github/workflows/ci.yml        # CI: SQLite on Python 3.12/3.14, suite on Postgres 16, Docker build, secret and dependency scan
+├── .github/workflows/ci.yml        # CI: suite on Postgres 16 with Python 3.12/3.14, Docker build, secret and dependency scan
 ├── app/
 │   ├── MAO/
 │   │   └── model_access_object.py  # Model Access Object (OpenRouter, Google AI Studio, Mistral, local LLM)
 │   ├── agents/
 │   │   ├── base_agent.py           # Common DNA of every agent (applies state, priorities, escalation)
 │   │   ├── dynamic_agent.py        # Agent configurable at runtime (Levels 1..N), one model call per cycle
-│   │   ├── agent_registry.py       # Hierarchical registry (SQLite or Postgres)
+│   │   ├── agent_registry.py       # Hierarchical registry (in the database)
 │   │   ├── agenti_nativi.py        # Loads the native example agents from examples/ by name
 │   │   └── agent_climate.py, medical_agents.py   # Aliases of the old paths (now in examples/)
 │   ├── core/
 │   │   ├── approvazioni.py         # HITL approvals as objects with a stable `approval_id` (approve/reject)
-│   │   ├── archivio.py             # Single entry point to the database (SQLAlchemy Core, SQLite or Postgres)
+│   │   ├── archivio.py             # Single entry point to the database (SQLAlchemy Core, Postgres)
 │   │   ├── avvio.py                # Startup checks (database, keys); start refused when the configuration is incomplete
 │   │   ├── bus_eventi.py           # Event bus with a persisted monotonic id, `Last-Event-ID` and buffer
 │   │   ├── comandi.py              # `tenta_comando`: a command from outside the graph with a structured outcome
@@ -226,7 +227,7 @@ LangBrain/
 │   │   ├── statistiche_grafo.py    # Statistics for charts: graph nodes and signals over time
 │   │   └── baseTool.py, sensor_tools.py, event_log.py, tool_wrapper.py, medical_tools.py   # Aliases of the old names
 │   ├── db/
-│   │   ├── database.py             # Initialisation and additive migrations (SQLite or Postgres)
+│   │   ├── database.py             # Initialisation and schema migrations
 │   │   ├── schema.py               # Table schema (events, signals, node_runs, ...)
 │   │   └── scenario.py             # Reproducible data scenarios
 │   ├── api/
@@ -239,7 +240,7 @@ LangBrain/
 │   │   ├── settings_form.js, common.css   # Form module and theme shared by the pages
 │   │   └── i18n/                   # Page texts in Italian and English
 │   ├── serve.py                    # `python -m app.serve`: uvicorn supervisor with several workers
-│   └── checkpointer.py             # Persistent LangGraph checkpointer (SQLite or Postgres)
+│   └── checkpointer.py             # Persistent LangGraph checkpointer (Postgres)
 ├── examples/
 │   ├── avvia_demo.py               # Server + test scenario + web page of the graph
 │   ├── crea_scenario.py            # Resets a database and creates a test scenario
@@ -255,7 +256,6 @@ LangBrain/
 └── docs/
     ├── HOW_TO_CUSTOMIZE.md / .en.md # Customisation guide, API map, extensions
     ├── PROJECT_STATUS.md / .en.md  # Project status, known limits and roadmap
-    ├── ROLLBACK.md                 # How to go back from Postgres to SQLite (Italian)
     ├── API_SMOKE_TEST.md           # API smoke test with curl (Bash)
     └── API_SMOKE_TEST_WINDOWS.ps1  # API smoke test for PowerShell
 ```
@@ -269,7 +269,7 @@ LangBrain/
 | Agent Framework | **LangGraph** | Stateful graphs with cycles, conditional routing, and native checkpointing |
 | LLM Provider | **MAO Proxy** | OpenRouter, Google AI Studio (Gemini), Mistral and local LLMs (vLLM, LM Studio), with a model per agent |
 | API Server | **FastAPI** | Fully headless asynchronous HTTP/REST server with interactive Swagger UI |
-| Database | **SQLite** (default) or **Postgres** (`LANGBRAIN_DB_BACKEND=postgres`), through SQLAlchemy | Zero setup locally; Postgres for deployments with an ephemeral filesystem (Scaleway, Supabase...). Persistent audit log, agent registry and state |
+| Database | **Postgres** (`LANGBRAIN_DB_URL`), through SQLAlchemy | Locally with `docker compose`; in production also managed (Scaleway, Supabase, RDS...). Persistent audit log, agent registry and state, shared across processes |
 
 ---
 
@@ -289,11 +289,11 @@ Who can do what: API keys have three roles (`tirocinante` read-only, `medico_di_
    ```bash
    python examples/avvia_demo.py [--scenario conflitto_porta|base|finestra_aperta] [--modello Brain=mistral:ministral-8b-latest]
    ```
-2. **Data scenarios (`examples/crea_scenario.py`):** resets a database and creates hierarchy, history and an optional conflict, to try the API by hand (it makes a backup first).
+2. **Data scenarios (`examples/crea_scenario.py`):** resets a database (or a dedicated schema with `--schema`) and creates hierarchy, history and an optional conflict, to try the API by hand (back up first: `pg_dump`).
 3. **Smart Home hierarchy (`examples/hierarchical_pattern/demo_hierarchy.py`):** builds the Brain → Organs → Components hierarchy from code and shows the recursive escalation from the door-lock component up to the Brain, which asks for operator approval.
 4. **Medical homeostasis (`examples/medical_homeostasis/demo_medical_homeostasis.py`):** tachycardia (160 BPM) and hypoxia (82% SpO2): the respiratory agent restores saturation to 95%; the severe tachycardia climbs to the Brain and, if rejected, the operator unblocks and the protocol restores 100 BPM.
 
-Demos 3 and 4 use their own databases (`demo_gerarchia.db`, `demo_medica.db`) and the default LLM provider from `.env`.
+Demos 3 and 4 use their own schema in the database (`demo_gerarchia`, `demo_medica`) and the default LLM provider from `.env`.
 
 ---
 

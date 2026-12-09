@@ -160,7 +160,7 @@
     "hlp_env_api_key_medico_di_guardia": "Operator key: graph cycles, device commands, HITL decisions. Write-only here.",
     "hlp_env_api_key_primario": "Administrator key: everything, including this page. Write-only here.",
     "hlp_env_api_key": "Legacy single key: counts as administrator. Write-only here.",
-    "hlp_env_db_path": "SQLite database of LangBrain.",
+    "hlp_env_langbrain_db_url": "URL of the Postgres database of LangBrain (postgresql://user:password@host:5432/database). Write only.",
     "hlp_env_flag_ttl_minutes": "Minutes a control flag lasts before it expires.",
     "fld_config_general_language": "Language",
     "hlp_config_general_language": "Language of the default prompts, the API messages and the web pages.",

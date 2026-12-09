@@ -53,7 +53,7 @@ async def assicura_tabella(db_path: str = DB_PATH) -> None:
 
 
 def _del_nome(nome: str):
-    """Condizione sul nome dell'agente, senza distinguere maiuscole e minuscole (uguale su SQLite e Postgres)."""
+    """Condizione sul nome dell'agente, senza distinguere maiuscole e minuscole."""
     return func.lower(modelli.c.agent_name) == nome.casefold()
 
 

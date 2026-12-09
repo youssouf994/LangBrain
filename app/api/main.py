@@ -86,7 +86,7 @@ async def _recompile_system_graph(propaga: bool = True):
         # Compilazione e swap atomici di grafico e tool condivisi
         checkpointer = get_checkpointer()
         if checkpointer is None:
-            logger.warning("Checkpointer SQLite non aperto: il grafo usa uno stato volatile in memoria.")
+            logger.warning("Checkpointer non aperto: il grafo usa uno stato volatile in memoria.")
         _graph, _shared_tools = build_graph(custom_agent_instances=agent_instances, checkpointer=checkpointer)
     if multiprocesso.condiviso():
         _versione_grafo_vista = (await multiprocesso.scrivi("grafo", time.time())) if propaga else (await multiprocesso.versioni("grafo"))["grafo"]

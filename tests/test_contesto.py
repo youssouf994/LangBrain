@@ -185,16 +185,18 @@ class MigrazioneTest(unittest.IsolatedAsyncioTestCase):
         db = os.path.join(cartella, "vecchio.db")
         async with archivio.motore(db).begin() as conn:
             await conn.execute(sa.text(
-                "CREATE TABLE events (event_id INTEGER PRIMARY KEY AUTOINCREMENT, actor TEXT NOT NULL, action TEXT NOT NULL, "
+                "CREATE TABLE events (event_id SERIAL PRIMARY KEY, actor TEXT NOT NULL, action TEXT NOT NULL, "
                 "target TEXT NOT NULL, old_value TEXT, new_value TEXT, reasoning TEXT, "
-                "timestamp DATETIME DEFAULT CURRENT_TIMESTAMP, escalated INTEGER DEFAULT 0)"))
+                "timestamp TIMESTAMP DEFAULT CURRENT_TIMESTAMP, escalated INTEGER DEFAULT 0)"))
             await conn.execute(sa.text("INSERT INTO events (actor, action, target) VALUES ('vecchio', 'X', 't')"))
         self.addAsyncCleanup(archivio.chiudi_motori)
         await Database(db).init_db()
         await Database(db).init_db()  # idempotente
         async with archivio.motore(db).connect() as conn:
-            colonne = {r[1] for r in await conn.execute(sa.text("PRAGMA table_info(events)"))}
-            indici = {r[1] for r in await conn.execute(sa.text("PRAGMA index_list(events)"))}
+            colonne = {r[0] for r in await conn.execute(sa.text(
+                "SELECT column_name FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'events'"))}
+            indici = {r[0] for r in await conn.execute(sa.text(
+                "SELECT indexname FROM pg_indexes WHERE schemaname = current_schema() AND tablename = 'events'"))}
             vecchia = (await conn.execute(sa.text("SELECT actor, correlation_id, outcome FROM events"))).one()
         self.assertTrue({"correlation_id", "outcome", "command_id", "approval_id"} <= colonne)
         self.assertIn("idx_events_correlation", indici)

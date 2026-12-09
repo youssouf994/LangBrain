@@ -15,34 +15,15 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  test-sqlite:
-    name: Test SQLite (Python ${{ matrix.python }})
+  test:
+    # Tutta la suite gira su Postgres (SQLite non è più supportato): ogni database temporaneo dei test è uno schema,
+    # vedi tests/pg_isolamento.py.
+    name: Test Postgres (Python ${{ matrix.python }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         python: ["3.12", "3.14"]
-    steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-python@v6
-        with:
-          python-version: ${{ matrix.python }}
-          cache: pip
-          cache-dependency-path: requirements-dev.txt
-      - run: python -m pip install -r requirements-dev.txt
-      - run: python -m pip check
-      - name: Suite di test (database SQLite temporanei, nessun LLM reale)
-        run: python -m pytest tests -q
-      - name: "Migrazioni: alembic upgrade head, poi alembic check (lo schema nel codice e le revisioni coincidono)"
-        env:
-          DB_PATH: ${{ runner.temp }}/migrazioni-ci.db
-        run: |
-          alembic upgrade head
-          alembic check
-
-  test-postgres:
-    name: Test Postgres (Python 3.12)
-    runs-on: ubuntu-latest
     services:
       postgres:
         image: postgres:16
@@ -57,20 +38,26 @@ jobs:
           --health-timeout 5s
           --health-retries 12
     env:
-      # TEST_PG_URL: tutta la suite gira su Postgres (ogni database temporaneo è uno schema, vedi tests/pg_isolamento.py).
-      # TEST_DATABASE_URL: i test di integrazione di tests/test_postgres.py.
+      # TEST_PG_URL: la suite (obbligatorio). TEST_DATABASE_URL: i test di integrazione di tests/test_postgres.py.
       TEST_PG_URL: postgresql://postgres:prova@localhost:5432/langbrain_test
       TEST_DATABASE_URL: postgresql://postgres:prova@localhost:5432/langbrain_test
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
         with:
-          python-version: "3.12"
+          python-version: ${{ matrix.python }}
           cache: pip
           cache-dependency-path: requirements-dev.txt
       - run: python -m pip install -r requirements-dev.txt
-      - name: Suite di test su Postgres 16
+      - run: python -m pip check
+      - name: Suite di test su Postgres 16 (nessun LLM reale)
         run: python -m pytest tests -q
+      - name: "Migrazioni: alembic upgrade head, poi alembic check (lo schema nel codice e le revisioni coincidono)"
+        env:
+          LANGBRAIN_DB_URL: postgresql://postgres:prova@localhost:5432/langbrain_test?lb_schema=ci_migrazioni
+        run: |
+          alembic upgrade head
+          alembic check
 
   docker-build:
     name: Immagine Docker
@@ -79,10 +66,13 @@ jobs:
       - uses: actions/checkout@v5
       - name: Costruisce l'immagine
         run: docker build -t langbrain:ci .
-      - name: Avvia il contenitore e chiama /
+      - name: Avvia Postgres e il contenitore, poi chiama /
         run: |
-          docker run -d --name langbrain-ci -p 8000:8000 -e LANGBRAIN_WORKERS=1 -e LANGBRAIN_REQUIRE_API_KEY=1 \
-            -e API_KEY=chiave-di-prova-per-la-ci langbrain:ci
+          docker network create langbrain-ci
+          docker run -d --name langbrain-pg --network langbrain-ci -e POSTGRES_PASSWORD=prova -e POSTGRES_DB=langbrain postgres:16
+          for i in $(seq 1 30); do docker exec langbrain-pg pg_isready -U postgres -d langbrain && break; sleep 1; done
+          docker run -d --name langbrain-ci --network langbrain-ci -p 8000:8000 -e LANGBRAIN_WORKERS=1 -e LANGBRAIN_REQUIRE_API_KEY=1 \
+            -e API_KEY=chiave-di-prova-per-la-ci -e LANGBRAIN_DB_URL=postgresql://postgres:prova@langbrain-pg:5432/langbrain langbrain:ci
           for i in $(seq 1 60); do
             if curl -fsS http://127.0.0.1:8000/ > /dev/null; then echo "risponde dopo ${i}s"; exit 0; fi
             sleep 1
@@ -92,7 +82,8 @@ jobs:
           exit 1
       - name: Senza chiave API il contenitore si rifiuta di partire (LANGBRAIN_REQUIRE_API_KEY=1)
         run: |
-          if docker run --rm -e LANGBRAIN_REQUIRE_API_KEY=1 -e API_KEY= langbrain:ci > uscita.txt 2>&1; then
+          if docker run --rm --network langbrain-ci -e LANGBRAIN_REQUIRE_API_KEY=1 -e API_KEY= \
+               -e LANGBRAIN_DB_URL=postgresql://postgres:prova@langbrain-pg:5432/langbrain langbrain:ci > uscita.txt 2>&1; then
             cat uscita.txt; echo "Doveva rifiutare l'avvio"; exit 1
           fi
           cat uscita.txt

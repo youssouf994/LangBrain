@@ -196,7 +196,7 @@ class BaseAgent(ABC):
             audit = await registra(f"TOOL_ERROR_{action}", "FAILED", messaggio)
             return esito(TOOL_ASSENTE, messaggio, error_type="TOOL_MISSING", audit_logged=audit)
 
-        # 5. Registrazione dell'evento con old_value e new_value nel DB SQLite
+        # 5. Registrazione dell'evento con old_value e new_value nel database
         audit = await registra(action, new_value, reasoning, escalated)
         risposta = f"'{target}': {old_value} -> {new_value}."
         if not audit:

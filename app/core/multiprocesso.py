@@ -2,11 +2,11 @@
 Più processi (worker) che servono la stessa API.
 
 Con `python -m app.serve --workers N` (o `LANGBRAIN_WORKERS=N`) l'API gira in N processi che condividono porta e
-database SQLite. Ciò che per natura è unico (i compiti in background, un'azione su una stessa risorsa) e ciò che prima
+database Postgres. Ciò che per natura è unico (i compiti in background, un'azione su una stessa risorsa) e ciò che prima
 viveva solo in memoria (la configurazione HITL a runtime, il valore di un effettore simulato, l'interruttore di un nodo, il
 grafo compilato) passa da qui:
 
-  - `compito_leader`: un compito in background gira in un solo processo alla volta (un contratto di affitto su SQLite:
+  - `compito_leader`: un compito in background gira in un solo processo alla volta (un contratto di affitto nel database:
     se il processo muore, un altro lo rileva entro pochi secondi);
   - `blocco`: mutua esclusione tra processi su una risorsa (es. la decisione su una pratica);
   - `leggi` / `scrivi` / `versione`: piccolo stato condiviso (tabella `runtime_state`) con un numero di versione, così
@@ -25,7 +25,6 @@ import time
 import uuid
 from typing import Any, AsyncIterator, Awaitable, Callable
 
-import aiosqlite
 from sqlalchemy import delete, select
 
 from app.core import archivio
@@ -59,19 +58,10 @@ async def _motore(percorso: str | None = None):
     motore = archivio.motore(percorso)
     chiave = archivio.url_database(percorso)
     if chiave not in _pronte:
-        dirname = "" if "://" in (percorso or "") else os.path.dirname(percorso or "")
-        if dirname:
-            os.makedirs(dirname, exist_ok=True)
         async with motore.begin() as db:
             await db.run_sync(archivio.crea_tabelle, schema.metadata, [schema.runtime_state, schema.leases])
         _pronte.add(chiave)
     return motore
-
-
-async def abilita_wal(db: aiosqlite.Connection) -> None:
-    """Con più processi SQLite va in modalità WAL (i lettori non bloccano chi scrive); con uno solo resta com'è."""
-    if condiviso():
-        await db.execute("PRAGMA journal_mode=WAL")
 
 
 # ------------------------------------------------------------------------------------------ stato condiviso
@@ -112,7 +102,7 @@ async def _acquisisci(nome: str, proprietario: str, durata: float, percorso: str
     """
     Prende (o rinnova) il contratto `nome` se è libero, scaduto o già nostro. Un'unica istruzione atomica: inserisce il
     contratto, oppure lo riscrive solo se è scaduto o già nostro (e in tal caso restituisce la riga); se è di un altro e
-    ancora valido non cambia nulla e non restituisce nulla. Vale uguale su SQLite e su Postgres, senza transazioni esplicite.
+    ancora valido non cambia nulla e non restituisce nulla. Senza transazioni esplicite.
     """
     motore = await _motore(percorso)
     tabella = schema.leases

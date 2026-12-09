@@ -1,14 +1,13 @@
 """
 Archivio: l'unico punto da cui il core (e i nodi) aprono il database.
 
-SQLite resta il predefinito (un file, `DB_PATH`); con `LANGBRAIN_DB_BACKEND=postgres` e `LANGBRAIN_DB_URL=postgresql://...` lo stesso codice gira su Postgres
-(Scaleway, Supabase, RDS...). Le query si scrivono con SQLAlchemy Core: i valori viaggiano sempre come parametri legati dal
+Il database è Postgres, indicato da `LANGBRAIN_DB_URL=postgresql://...` (Scaleway, Supabase, RDS, un container locale...).
+SQLite non è più supportato. Le query si scrivono con SQLAlchemy Core: i valori viaggiano sempre come parametri legati dal
 driver, mai incollati nel testo SQL, e segnaposto, upsert e tipi sono tradotti dal dialetto, non da codice nostro.
 
-  - `url_database(percorso)`: da un percorso di file (o da un URL) all'URL SQLAlchemy asincrono.
+  - `url_database(percorso)`: l'URL SQLAlchemy asincrono (`None` = il database configurato in `LANGBRAIN_DB_URL`).
   - `motore(percorso)`: l'`AsyncEngine` per quel database (uno per URL, riusato).
   - `chiudi_motori()`: chiude tutti i motori (spegnimento dell'applicazione, fine dei test).
-  - `e_postgres(percorso)`: per le poche scelte che dipendono dal DBMS.
   - `url_per_psycopg(percorso)`: URL nel formato di psycopg, per il checkpointer LangGraph.
 
 Un nodo non scrive mai una stringa di connessione: chiede il motore all'archivio. Il segreto dell'URL non finisce nei log
@@ -17,17 +16,17 @@ Un nodo non scrive mai una stringa di connessione: chiede il motore all'archivio
 
 import logging
 import os
+import re
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from sqlalchemy import event
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.engine import make_url
-from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
-from sqlalchemy.pool import NullPool
 
 logger = logging.getLogger(__name__)
 
-# Attesa massima (secondi) su un database bloccato da un'altra connessione, prima di sollevare "database is locked".
+# Attesa massima (secondi) per aprire il pool di connessioni.
 TIMEOUT_DB_SECONDI = 30.0
 
 _motori: dict[str, AsyncEngine] = {}
@@ -37,100 +36,69 @@ class ErroreConfigurazioneDb(RuntimeError):
     """La scelta del database è incompleta o incoerente: l'avvio si ferma con un messaggio chiaro."""
 
 
-BACKEND_SQLITE = "sqlite"
-BACKEND_POSTGRES = "postgres"
-_ALIAS_BACKEND = {"postgresql": BACKEND_POSTGRES, "pg": BACKEND_POSTGRES}
-
-
 def _e_url(valore: str) -> bool:
     return "://" in valore
 
 
-def backend() -> str:
-    """Il database scelto con `LANGBRAIN_DB_BACKEND`: `sqlite` (predefinito) o `postgres`."""
-    grezzo = (os.getenv("LANGBRAIN_DB_BACKEND") or BACKEND_SQLITE).strip().lower()
-    scelto = _ALIAS_BACKEND.get(grezzo, grezzo)
-    if scelto not in (BACKEND_SQLITE, BACKEND_POSTGRES):
-        raise ErroreConfigurazioneDb(
-            f"LANGBRAIN_DB_BACKEND='{grezzo}' non è valido: usa 'sqlite' (predefinito) oppure 'postgres'.")
-    return scelto
-
-
-def url_configurato() -> str | None:
-    """
-    L'URL di Postgres (`LANGBRAIN_DB_URL`) se il backend è `postgres`, altrimenti None: il database è il file SQLite di
-    `DB_PATH`. Con `postgres` e senza URL solleva `ErroreConfigurazioneDb`.
-    """
-    if backend() != BACKEND_POSTGRES:
-        return None
+def url_configurato() -> str:
+    """L'URL di Postgres (`LANGBRAIN_DB_URL`). Se manca solleva `ErroreConfigurazioneDb`."""
     valore = (os.getenv("LANGBRAIN_DB_URL") or "").strip()
     if not valore:
         raise ErroreConfigurazioneDb(
-            "LANGBRAIN_DB_BACKEND=postgres richiede LANGBRAIN_DB_URL (es. postgresql://utente:password@host:5432/database): "
-            "impostalo, oppure torna a SQLite togliendo LANGBRAIN_DB_BACKEND.")
+            "LANGBRAIN_DB_URL non è impostata: LangBrain usa solo Postgres "
+            "(es. postgresql://utente:password@host:5432/database). In locale: `docker compose up -d postgres` e l'URL come in "
+            ".env.example.")
     return valore
 
 
-def _avvisa_database_url_non_piu_letta() -> None:
-    """
-    `DATABASE_URL` (usata dalle versioni di sviluppo del ramo Postgres) non viene più letta. Chi l'ha impostata e non ha
-    `LANGBRAIN_DB_URL` userebbe SQLite senza accorgersene: lo si dice chiaramente nel log, senza fallback silenzioso.
-    """
+def _avvisa_variabili_dismesse() -> None:
+    """`LANGBRAIN_DB_BACKEND`, `DATABASE_URL` e un `DB_PATH` a file non si usano più: lo si dice, senza fallback silenzioso."""
+    scelto = (os.getenv("LANGBRAIN_DB_BACKEND") or "").strip().lower()
+    if scelto and scelto not in ("postgres", "postgresql", "pg"):
+        raise ErroreConfigurazioneDb(
+            f"LANGBRAIN_DB_BACKEND='{scelto}': SQLite non è più supportato. Togli la variabile e imposta LANGBRAIN_DB_URL.")
+    if scelto:
+        logger.warning("LANGBRAIN_DB_BACKEND non serve più (il database è sempre Postgres): puoi toglierla.")
+    percorso = (os.getenv("DB_PATH") or "").strip()
+    if percorso and not _e_url(percorso):
+        raise ErroreConfigurazioneDb(
+            f"DB_PATH='{percorso}' indica un file SQLite, che non è più supportato: togli DB_PATH dal .env e imposta "
+            "LANGBRAIN_DB_URL (postgresql://...).")
     if (os.getenv("DATABASE_URL") or "").strip() and not (os.getenv("LANGBRAIN_DB_URL") or "").strip():
-        logger.warning(
-            "DATABASE_URL è impostata ma il nucleo non la legge più: per usare Postgres imposta LANGBRAIN_DB_BACKEND=postgres e "
-            "LANGBRAIN_DB_URL con lo stesso URL (oggi si usa %s).",
-            "SQLite (" + _db_path_predefinito() + ")" if backend() != BACKEND_POSTGRES else "il backend indicato")
+        logger.warning("DATABASE_URL è impostata ma il nucleo non la legge: usa LANGBRAIN_DB_URL con lo stesso URL.")
 
 
 def verifica_configurazione() -> None:
     """
-    Da chiamare all'avvio: rifiuta una scelta di database incompleta (backend sconosciuto, `postgres` senza URL o con un
-    URL che non è Postgres). Con SQLite non c'è nulla da verificare.
+    Da chiamare all'avvio: rifiuta una scelta di database incompleta (URL mancante o non Postgres, variabili di SQLite
+    rimaste impostate).
     """
-    _avvisa_database_url_non_piu_letta()
-    url = url_configurato()
-    if url is not None:
-        url_database(_db_path_predefinito())  # solleva se l'URL non è di un database supportato
-        if not e_postgres():
-            raise ErroreConfigurazioneDb("LANGBRAIN_DB_URL deve essere un URL postgresql://...")
-    elif (os.getenv("LANGBRAIN_DB_URL") or "").strip():
-        logger.warning("LANGBRAIN_DB_URL è impostato ma LANGBRAIN_DB_BACKEND non è 'postgres': si usa SQLite (%s).",
-                       _db_path_predefinito())
-
-
-def _db_path_predefinito() -> str:
-    from app.db.database import DB_PATH  # import tardivo: database.py importa questo modulo
-    return DB_PATH
+    _avvisa_variabili_dismesse()
+    if not url_database().startswith("postgresql"):
+        raise ErroreConfigurazioneDb("LANGBRAIN_DB_URL deve essere un URL postgresql://...")
 
 
 def url_database(percorso: str | None = None) -> str:
     """
-    L'URL SQLAlchemy asincrono del database.
-      - `percorso` è un URL (`postgresql://...`, `sqlite:///...`): è quello;
-      - `percorso` è il file predefinito (`DB_PATH`) o manca, e il backend è `postgres`: è `LANGBRAIN_DB_URL`;
-      - altrimenti `percorso` è un file SQLite.
+    L'URL SQLAlchemy asincrono del database: `percorso` se è un URL Postgres, altrimenti (`None`) `LANGBRAIN_DB_URL`.
+    Un percorso di file è un errore: era un database SQLite, che non è più supportato.
     """
-    percorso = percorso or _db_path_predefinito()
+    if not percorso:
+        return _normalizza(url_configurato())
     if _e_url(percorso):
-        grezzo = percorso
-    elif percorso == _db_path_predefinito() and url_configurato():
-        grezzo = url_configurato()
-    else:
-        # Su Windows i `\` rompono l'URL: si usa `/`, che va bene ovunque.
-        return "sqlite+aiosqlite:///" + os.path.abspath(percorso).replace("\\", "/")
-    return _normalizza(grezzo)
+        return _normalizza(percorso)
+    raise ErroreConfigurazioneDb(
+        f"'{percorso}' è un percorso di file (SQLite), che non è più supportato: usa un URL postgresql://... "
+        "(LANGBRAIN_DB_URL).")
 
 
 def _normalizza(url: str) -> str:
-    """Porta l'URL al driver asincrono giusto (`postgresql://` -> `postgresql+asyncpg://`, `sqlite://` -> `sqlite+aiosqlite://`)."""
+    """Porta l'URL al driver asincrono (`postgresql://` -> `postgresql+asyncpg://`)."""
     schema, resto = url.split("://", 1)
     base = schema.split("+", 1)[0].lower()
     if base in ("postgres", "postgresql"):
         return "postgresql+asyncpg://" + _traduci_ssl(resto)
-    if base == "sqlite":
-        return "sqlite+aiosqlite://" + resto
-    raise ValueError(f"Database non supportato: '{base}' (solo sqlite e postgresql).")
+    raise ErroreConfigurazioneDb(f"Database non supportato: '{base}' (solo postgresql; SQLite non è più supportato).")
 
 
 def _traduci_ssl(resto: str) -> str:
@@ -151,12 +119,22 @@ def _traduci_ssl(resto: str) -> str:
 PARAMETRO_SCHEMA = "lb_schema"
 
 
+_NOME_SCHEMA = re.compile(r"^[a-z_][a-z0-9_]{0,62}$")
+
+
+def url_con_schema(schema: str, url: str | None = None) -> str:
+    """
+    L'URL del database configurato (o di `url`) isolato nello schema `schema`: per le demo e gli scenari che non devono
+    toccare i dati veri (prima era un file SQLite a parte). Lo schema si crea da solo al primo collegamento.
+    """
+    if not _NOME_SCHEMA.match(schema):
+        raise ValueError(f"Nome di schema non valido: '{schema}' (minuscole, cifre e _, al massimo 63 caratteri).")
+    base = url or url_configurato()
+    return f"{base}{'&' if '?' in base else '?'}{PARAMETRO_SCHEMA}={schema}"
+
+
 def schema_dell_url(url: str) -> str | None:
     return make_url(url).query.get(PARAMETRO_SCHEMA)
-
-
-def e_postgres(percorso: str | None = None) -> bool:
-    return url_database(percorso).startswith("postgresql")
 
 
 def url_per_psycopg(percorso: str | None = None) -> str:
@@ -180,25 +158,18 @@ def url_mascherato(percorso: str | None = None) -> str:
 
 
 def motore(percorso: str | None = None) -> AsyncEngine:
-    """
-    Il motore asincrono del database indicato (uno per URL). SQLite: nessun pool, così ogni operazione chiude il file
-    (su Windows un file aperto impedisce di cancellarlo) e, con più processi, `journal_mode=WAL`. Postgres: pool con `pre_ping`.
-    """
+    """Il motore asincrono del database indicato (uno per URL), con un pool di connessioni e `pre_ping`."""
     url = url_database(percorso)
     esistente = _motori.get(url)
     if esistente is not None:
         return esistente
 
-    if url.startswith("sqlite"):
-        nuovo = create_async_engine(url, poolclass=NullPool, connect_args={"timeout": TIMEOUT_DB_SECONDI})
-        _attiva_pragma_sqlite(nuovo)
-    else:
-        schema = schema_dell_url(url)
-        url_driver = make_url(url).difference_update_query([PARAMETRO_SCHEMA]) if schema else url
-        argomenti = {"server_settings": {"search_path": schema}} if schema else {}
-        nuovo = create_async_engine(url_driver, pool_pre_ping=True, pool_size=5, max_overflow=5, connect_args=argomenti)
-        if schema:
-            _crea_schema_al_collegamento(nuovo, schema)
+    schema = schema_dell_url(url)
+    url_driver = make_url(url).difference_update_query([PARAMETRO_SCHEMA]) if schema else url
+    argomenti = {"server_settings": {"search_path": schema}} if schema else {}
+    nuovo = create_async_engine(url_driver, pool_pre_ping=True, pool_size=5, max_overflow=5, connect_args=argomenti)
+    if schema:
+        _crea_schema_al_collegamento(nuovo, schema)
     _motori[url] = nuovo
     logger.info("[Archivio] Motore creato: %s", make_url(url).render_as_string(hide_password=True))
     return nuovo
@@ -219,30 +190,8 @@ def _crea_schema_al_collegamento(motore_pg: AsyncEngine, schema: str) -> None:
             cursore.close()
 
 
-def _attiva_pragma_sqlite(motore_sqlite: AsyncEngine) -> None:
-    from app.core import multiprocesso  # import tardivo: multiprocesso usa l'archivio
-
-    @event.listens_for(motore_sqlite.sync_engine, "connect")
-    def _al_collegamento(connessione_dbapi, _record):
-        cursore = connessione_dbapi.cursor()
-        try:
-            # Con più processi i lettori non devono bloccare chi scrive; con uno solo il file resta com'è.
-            if multiprocesso.condiviso():
-                cursore.execute("PRAGMA journal_mode=WAL")
-            cursore.execute(f"PRAGMA busy_timeout={int(TIMEOUT_DB_SECONDI * 1000)}")
-        finally:
-            cursore.close()
-
-
 def inserimento(motore_db: AsyncEngine, tabella):
-    """
-    Un `INSERT` che supporta `on_conflict_do_update` / `on_conflict_do_nothing` / `returning`, nella variante del DBMS del
-    motore (SQLite e Postgres hanno la stessa interfaccia, ma classi diverse).
-    """
-    if motore_db.dialect.name == "postgresql":
-        from sqlalchemy.dialects.postgresql import insert
-    else:
-        from sqlalchemy.dialects.sqlite import insert
+    """Un `INSERT` di Postgres, che supporta `on_conflict_do_update` / `on_conflict_do_nothing` / `returning`."""
     return insert(tabella)
 
 
@@ -251,10 +200,9 @@ _CHIAVE_BLOCCO_SCHEMA = 7_361_204_001
 
 
 def _blocca_schema(connessione_sincrona) -> None:
-    """Su Postgres: blocco fino a fine transazione, così due processi non creano la stessa tabella insieme (altrimenti
-    `CREATE TABLE` fallisce con `pg_type_typname_nsp_index`). SQLite serializza da sé."""
-    if connessione_sincrona.dialect.name == "postgresql":
-        connessione_sincrona.exec_driver_sql(f"SELECT pg_advisory_xact_lock({_CHIAVE_BLOCCO_SCHEMA})")
+    """Blocco fino a fine transazione, così due processi non creano la stessa tabella insieme (altrimenti `CREATE TABLE`
+    fallisce con `pg_type_typname_nsp_index`)."""
+    connessione_sincrona.exec_driver_sql(f"SELECT pg_advisory_xact_lock({_CHIAVE_BLOCCO_SCHEMA})")
 
 
 def crea_tabelle(connessione_sincrona, metadata, tabelle=None) -> None:
@@ -263,13 +211,7 @@ def crea_tabelle(connessione_sincrona, metadata, tabelle=None) -> None:
     `await conn.run_sync(crea_tabelle, metadata)`. Sicura con più processi che partono insieme.
     """
     _blocca_schema(connessione_sincrona)
-    try:
-        metadata.create_all(connessione_sincrona, tables=tabelle, checkfirst=True)
-    except OperationalError as errore:
-        # SQLite non ha un blocco di schema: un altro processo ha creato la tabella tra il controllo e la creazione.
-        if "already exists" not in str(errore):
-            raise
-        metadata.create_all(connessione_sincrona, tables=tabelle, checkfirst=True)  # ora vede la tabella e crea il resto
+    metadata.create_all(connessione_sincrona, tables=tabelle, checkfirst=True)
 
 
 def aggiungi_colonne_mancanti(connessione_sincrona, metadata) -> list[str]:
