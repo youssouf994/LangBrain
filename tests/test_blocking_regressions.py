@@ -306,3 +306,42 @@ class BlockingRegressionTests(unittest.IsolatedAsyncioTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class EndpointDispositivoGuastoTest(unittest.TestCase):
+    """seed-conflict e unblock passano da comanda_tool: un dispositivo guasto dà 502 con l'esito, non un 500."""
+
+    def setUp(self):
+        import os
+
+        from fastapi.testclient import TestClient
+
+        from app.api.main import app
+
+        class Guasto:
+            async def set_tool_value(self, valore):
+                raise ConnectionError("bus giù")
+
+        log = MagicMock()
+        log.log_event = AsyncMock()
+        log.unblock_target = AsyncMock()
+        for bersaglio in (
+            patch("app.api.main._shared_tools", {"lampada": Guasto()}),
+            patch("app.api.main.EventLog", lambda *a, **kw: log),
+            patch.dict(os.environ, {"API_KEY": ""}),
+        ):
+            bersaglio.start()
+            self.addCleanup(bersaglio.stop)
+        self.client = TestClient(app)
+
+    def verifica_502(self, risposta):
+        self.assertEqual(risposta.status_code, 502)
+        corpo = risposta.json()
+        self.assertEqual((corpo["success"], corpo["device_name"]), (False, "lampada"))
+        self.assertIn("bus giù", corpo["response"])
+
+    def test_seed_conflict(self):
+        self.verifica_502(self.client.post("/events/seed-conflict", json={"target": "lampada", "new_value": "ON"}))
+
+    def test_unblock(self):
+        self.verifica_502(self.client.post("/events/unblock", json={"target": "lampada", "reasoning": "prova"}))

@@ -27,7 +27,7 @@ python examples/avvia_demo.py                      # sample scenario + "graph in
 
 The demo creates a dedicated schema in the database (`demo`, your data is untouched), starts the server and opens `http://127.0.0.1:8765/demo`. Press **Esegui un ciclo** (run a cycle): the hierarchy nodes light up one after another while the agents (real models) reason, events and devices update and, when the Brain asks for approval on the door, you decide with **Approva** (approve) or **Respingi** (reject).
 
-For the real server: `python -m uvicorn app.api.main:app` (one process), `python -m app.serve` (several processes: the app can be used by several people at the same time) or `docker compose up`. The database is always Postgres: `LANGBRAIN_DB_URL=postgresql://...` (`docker compose` has its own; a managed Postgres works too). User choices (devices and allowed values, providers and models, HITL, timer) live in [`configurazione.toml`](configurazione.toml), secrets in `.env`. The full guide is [`docs/HOW_TO_CUSTOMIZE.md`](docs/HOW_TO_CUSTOMIZE.md) (in Italian); security and contributions are covered in [`SECURITY.md`](SECURITY.md) and [`CONTRIBUTING.md`](CONTRIBUTING.md).
+For the real server: `python -m uvicorn app.api.main:app` (one process), `python -m app.serve` (several processes: the app can be used by several people at the same time) or `docker compose up`. The database is always Postgres: `LANGBRAIN_DB_URL=postgresql://...` (`docker compose` has its own; a managed Postgres works too). User choices (devices and allowed values, providers and models, HITL, timer) live in [`configurazione.toml`](configurazione.toml), secrets in `.env`. The full guide is [`docs/HOW_TO_CUSTOMIZE.en.md`](docs/HOW_TO_CUSTOMIZE.en.md); security and contributions are covered in [`SECURITY.md`](SECURITY.md) and [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 ---
 
@@ -166,12 +166,13 @@ LangBrain/
 ├── CONTRIBUTING.md                 # How to contribute
 ├── LICENCE
 ├── Dockerfile
-├── docker-compose.yml
+├── docker-compose.yml              # App + Postgres (password from LANGBRAIN_PG_PASSWORD, port only on 127.0.0.1:55432)
 ├── requirements.txt                # Direct dependencies, exact versions
 ├── requirements.lock               # Full pinned list (used by the Dockerfile)
 ├── requirements-dev.txt            # Plus pytest
 ├── .env.example                    # Template of the secrets (provider and API keys); your .env stays out of Git
 ├── configurazione.toml             # User choices: effectors and accepted values, LLM providers, HITL, signals (config.example.toml: English version)
+├── alembic.ini                     # Schema migrations (see docs/MIGRAZIONI.md)
 ├── run_loop.py                     # Event-driven loop with a producer of sensor events
 ├── docker-compose.test.yml         # Throw-away Postgres for the suite (port 55433)
 ├── .github/workflows/ci.yml        # CI: suite on Postgres 16 with Python 3.12/3.14, Docker build, secret and dependency scan
@@ -189,6 +190,7 @@ LangBrain/
 │   │   ├── archivio.py             # Single entry point to the database (SQLAlchemy Core, Postgres)
 │   │   ├── avvio.py                # Startup checks (database, keys); start refused when the configuration is incomplete
 │   │   ├── bus_eventi.py           # Event bus with a persisted monotonic id, `Last-Event-ID` and buffer
+│   │   ├── circuito.py             # Circuit breaker for models and devices
 │   │   ├── comandi.py              # `tenta_comando`: a command from outside the graph with a structured outcome
 │   │   ├── configurazione.py       # Reading and validation of configurazione.toml (Italian or English names)
 │   │   ├── conservazione.py        # Data retention, off by default
@@ -201,17 +203,21 @@ LangBrain/
 │   │   ├── idempotenza.py          # `esegui_una_volta`: same key = a single execution, also across processes
 │   │   ├── lingua.py               # Language of prompts, messages and pages (it, en)
 │   │   ├── log_json.py             # Optional JSON logs, no secrets
+│   │   ├── metriche.py             # Prometheus metrics (`GET /metrics`), no external dependencies
 │   │   ├── modelli_agenti.py       # LLM model per agent, inherited from the parent
 │   │   ├── multiprocesso.py        # State shared between workers (tables `runtime_state` and `leases`)
 │   │   ├── pagine_web.py           # Localised web pages (texts in app/static/i18n, shared theme)
 │   │   ├── priorita.py             # Priority rules for locks
 │   │   ├── prompt.py               # Configurable prompts (customisable role, answer format in the code)
+│   │   ├── protezione_llm.py       # Protection of model calls: circuit breaker, per-provider budget, timeout
 │   │   ├── registro_accessi.py     # Filter of uvicorn's access log (no line for successful requests)
 │   │   ├── riavvio.py              # Restart of the application from the /config page (admin only)
-│   │   ├── risultati.py            # Structured outcome of tool reading/actuation
+│   │   ├── riconciliazione.py      # Reconciliation of the physical state at startup and at intervals
+│   │   ├── risultati.py            # `leggi_tool` / `comanda_tool`: every read and command goes through here, structured outcome and never exceptions
 │   │   ├── ruoli.py                # Roles of API callers and permission matrix
 │   │   ├── salute.py               # Health and version pieces (implementation, uptime, database, providers)
-│   │   └── settings_editor.py      # Editor of .env and configurazione.toml behind the /config page
+│   │   ├── settings_editor.py      # Editor of .env and configurazione.toml behind the /config page
+│   │   └── stato_fisico.py         # Last known state of the devices (table `device_state`), survives restarts
 │   ├── graph/
 │   │   ├── orchestrator.py         # Brain (BrainAgent - Level 0), one call for all the escalations of the cycle
 │   │   ├── builder.py              # LangGraph builder with HITL wrapper and trace of the node runs
@@ -220,14 +226,16 @@ LangBrain/
 │   │   └── state.py                # Shared GraphState (signals with a time window)
 │   ├── tools/
 │   │   ├── reflex.py               # Reflex (deterministic action) and Receptor (stimulus → signal)
+│   │   ├── adattatori.py           # Adapters for real devices (`adapter = "http"`: HTTP gateway with Idempotency-Key)
 │   │   ├── effectors.py            # Simulated in-memory effectors and shared registry (registra_tool)
-│   │   ├── motor_control.py        # Actuation with priority check and override
+│   │   ├── motor_control.py        # Actuation with priority check and override (through `comanda_tool`)
 │   │   ├── nervous_system.py       # Nervous system: event audit log, signals, node runs
 │   │   ├── statistiche_eventi.py   # Nervous system indicators (GET /events/stats)
 │   │   ├── statistiche_grafo.py    # Statistics for charts: graph nodes and signals over time
 │   │   └── baseTool.py, sensor_tools.py, event_log.py, tool_wrapper.py, medical_tools.py   # Aliases of the old names
 │   ├── db/
-│   │   ├── database.py             # Initialisation and schema migrations
+│   │   ├── database.py             # Database initialisation (runs the migrations)
+│   │   ├── migrazioni.py           # Alembic migrations at startup (or a check with LANGBRAIN_MIGRAZIONI=manuale)
 │   │   ├── schema.py               # Table schema (events, signals, node_runs, ...)
 │   │   └── scenario.py             # Reproducible data scenarios
 │   ├── api/
@@ -241,6 +249,7 @@ LangBrain/
 │   │   └── i18n/                   # Page texts in Italian and English
 │   ├── serve.py                    # `python -m app.serve`: uvicorn supervisor with several workers
 │   └── checkpointer.py             # Persistent LangGraph checkpointer (Postgres)
+├── migrations/                     # Alembic revisions of the schema (migrations/versions/)
 ├── examples/
 │   ├── avvia_demo.py               # Server + test scenario + web page of the graph
 │   ├── crea_scenario.py            # Resets a database and creates a test scenario
@@ -251,11 +260,14 @@ LangBrain/
 │       └── demo_medical_homeostasis.py # Physiological homeostasis and pathology resolution
 ├── scripts/
 │   └── scansione_sicurezza.sh      # Secret and dependency scan
-├── tests/                          # pytest suite (temporary databases, no real LLM)
+├── tests/                          # pytest suite (every temporary database is a Postgres schema, no real LLM)
 ├── tests_windows/                  # The same tests with Windows-friendly paths, plus those written on Windows
 └── docs/
     ├── HOW_TO_CUSTOMIZE.md / .en.md # Customisation guide, API map, extensions
     ├── PROJECT_STATUS.md / .en.md  # Project status, known limits and roadmap
+    ├── DISPOSITIVI_REALI.md        # Connecting a real device (HTTP adapter) and physical state (in Italian)
+    ├── MIGRAZIONI.md               # Schema migrations with Alembic (in Italian)
+    ├── OSSERVABILITA.md            # Metrics, `traceparent` trace, model protection, with monitoraggio/allarmi.yml (in Italian)
     ├── API_SMOKE_TEST.md           # API smoke test with curl (Bash)
     └── API_SMOKE_TEST_WINDOWS.ps1  # API smoke test for PowerShell
 ```
@@ -279,7 +291,7 @@ LLM calls are asynchronous. The MAO HTTP timeout is configured through `MAO_TIME
 
 LangBrain treats `action`, `old_value`, and `new_value` as extensible data. The boilerplate cannot know the valid physical states of every domain: developers adding a tool or agent must implement and test their own validation/mapping (for example, `LOCKED`/`UNLOCKED` for a lock). Internal flags such as `REJECTED` and `BLOCKED` are reported by the health check but are not automatically converted into a physical state.
 
-Who can do what: API keys have three roles (`tirocinante` read-only, `medico_di_guardia` operator, `primario` administrator) and no agent can command a device or a value that is not listed in `configurazione.toml`. Details in [`docs/HOW_TO_CUSTOMIZE.md`](docs/HOW_TO_CUSTOMIZE.md) and [`SECURITY.md`](SECURITY.md).
+Who can do what: API keys have three roles (`tirocinante` read-only, `medico_di_guardia` operator, `primario` administrator) and no agent can command a device or a value that is not listed in `configurazione.toml`. Details in [`docs/HOW_TO_CUSTOMIZE.en.md`](docs/HOW_TO_CUSTOMIZE.en.md) and [`SECURITY.md`](SECURITY.md).
 
 ---
 
@@ -300,12 +312,15 @@ Demos 3 and 4 use their own schema in the database (`demo_gerarchia`, `demo_medi
 ## 🧪 Tests and Checks
 
 ```bash
-python -m pytest tests                 # whole suite: temporary databases, no real LLM calls
+docker compose -f docker-compose.test.yml up -d    # throw-away Postgres for the tests (port 55433, no volume)
+export TEST_PG_URL=postgresql://postgres:prova@localhost:55433/langbrain_test
+export TEST_DATABASE_URL=$TEST_PG_URL              # also the Postgres-specific tests (tests/test_postgres.py)
+python -m pytest tests                 # whole suite: one schema per test, no real LLM calls
 python -m pytest tests_windows         # on Windows: the same tests with suitable paths, plus those written there
 bash scripts/scansione_sicurezza.sh    # secrets and vulnerable dependencies (needs gitleaks and pip-audit)
 ```
 
-The same checks run in CI on every push (`.github/workflows/ci.yml`). To check a running server by hand: [Bash smoke test](docs/API_SMOKE_TEST.md) or [Windows PowerShell](docs/API_SMOKE_TEST_WINDOWS.ps1) (note: they reset the server's database, so use a throwaway instance such as the one from `examples/avvia_demo.py`).
+Without `TEST_PG_URL` the suite stops at once with a message. In PowerShell: `$env:TEST_PG_URL = "..."`. The same checks run in CI on every push (`.github/workflows/ci.yml`). To check a running server by hand: [Bash smoke test](docs/API_SMOKE_TEST.md) or [Windows PowerShell](docs/API_SMOKE_TEST_WINDOWS.ps1) (note: they reset the server's database, so use a throwaway instance such as the one from `examples/avvia_demo.py`).
 
 ---
 

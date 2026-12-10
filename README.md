@@ -163,12 +163,13 @@ LangBrain/
 ├── CONTRIBUTING.md                 # Come contribuire
 ├── LICENCE
 ├── Dockerfile
-├── docker-compose.yml
+├── docker-compose.yml              # App + Postgres (password da LANGBRAIN_PG_PASSWORD, porta solo su 127.0.0.1:55432)
 ├── requirements.txt                # Dipendenze dirette, versioni esatte
 ├── requirements.lock               # Elenco completo fissato (usato dal Dockerfile)
 ├── requirements-dev.txt            # In più pytest
 ├── .env.example                    # Template dei segreti (chiavi dei provider e dell'API); il tuo .env resta fuori da Git
 ├── configurazione.toml             # Scelte dell'utente: effettori e valori ammessi, provider LLM, HITL, segnali (config.example.toml: versione inglese)
+├── alembic.ini                     # Migrazioni dello schema (vedi docs/MIGRAZIONI.md)
 ├── run_loop.py                     # Loop event-driven con produttore di eventi dei sensori
 ├── docker-compose.test.yml         # Postgres usa e getta per la suite (porta 55433)
 ├── .github/workflows/ci.yml        # CI: suite su Postgres 16 con Python 3.12/3.14, build Docker, scansione segreti e dipendenze
@@ -186,6 +187,7 @@ LangBrain/
 │   │   ├── archivio.py             # Unico punto d'accesso al database (SQLAlchemy Core, Postgres)
 │   │   ├── avvio.py                # Controlli all'avvio (database, chiavi) e rifiuto se la configurazione è incompleta
 │   │   ├── bus_eventi.py           # Bus di eventi con id monotono persistito, `Last-Event-ID` e buffer
+│   │   ├── circuito.py             # Interruttore di circuito (circuit breaker) per modelli e dispositivi
 │   │   ├── comandi.py              # `tenta_comando`: comando dall'esterno del grafo con esito strutturato
 │   │   ├── configurazione.py       # Lettura e validazione di configurazione.toml (nomi italiani o inglesi)
 │   │   ├── conservazione.py        # Conservazione dei dati (retention), spenta di predefinito
@@ -198,17 +200,21 @@ LangBrain/
 │   │   ├── idempotenza.py          # `esegui_una_volta`: stessa chiave = una sola esecuzione, anche tra processi
 │   │   ├── lingua.py               # Lingua dei prompt, dei messaggi e delle pagine (it, en)
 │   │   ├── log_json.py             # Log JSON opzionale, senza segreti
+│   │   ├── metriche.py             # Metriche Prometheus (`GET /metrics`), senza dipendenze esterne
 │   │   ├── modelli_agenti.py       # Modello LLM per singolo agente, con ereditarietà dal padre
 │   │   ├── multiprocesso.py        # Stato condiviso tra più worker (tabelle `runtime_state` e `leases`)
 │   │   ├── pagine_web.py           # Pagine web localizzate (testi in app/static/i18n, tema comune)
 │   │   ├── priorita.py             # Regole di priorità dei blocchi
 │   │   ├── prompt.py               # Prompt configurabili (ruolo personalizzabile, formato di risposta nel codice)
+│   │   ├── protezione_llm.py       # Protezione delle chiamate al modello: circuito, budget per provider, timeout
 │   │   ├── registro_accessi.py     # Filtro del log di accesso di uvicorn (niente righe per le richieste riuscite)
 │   │   ├── riavvio.py              # Riavvio dell'applicazione dalla pagina /config (solo amministratore)
-│   │   ├── risultati.py            # Esito strutturato di lettura/attuazione dei tool
+│   │   ├── riconciliazione.py      # Riconciliazione dello stato fisico all'avvio e a intervalli
+│   │   ├── risultati.py            # `leggi_tool` / `comanda_tool`: ogni lettura e comando passa da qui, esito strutturato e mai eccezioni
 │   │   ├── ruoli.py                # Ruoli di chi chiama l'API e matrice dei permessi
 │   │   ├── salute.py               # Pezzi di health e versione (implementazione, uptime, database, provider)
-│   │   └── settings_editor.py      # Editor di .env e configurazione.toml dietro la pagina /config
+│   │   ├── settings_editor.py      # Editor di .env e configurazione.toml dietro la pagina /config
+│   │   └── stato_fisico.py         # Ultimo stato noto dei dispositivi (tabella `device_state`), sopravvive ai riavvii
 │   ├── graph/
 │   │   ├── orchestrator.py         # Cervello (BrainAgent - Livello 0), una chiamata per tutte le escalation del ciclo
 │   │   ├── builder.py              # Builder del grafo LangGraph con wrapper HITL e traccia delle esecuzioni dei nodi
@@ -217,14 +223,16 @@ LangBrain/
 │   │   └── state.py                # GraphState condiviso (segnali con finestra temporale)
 │   ├── tools/
 │   │   ├── reflex.py               # Reflex (azione deterministica) e Receptor (stimolo → segnale)
+│   │   ├── adattatori.py           # Adattatori per dispositivi veri (`adapter = "http"`: gateway HTTP con Idempotency-Key)
 │   │   ├── effectors.py            # Effettori simulati in memoria e registry condiviso (registra_tool)
-│   │   ├── motor_control.py        # Attuazione con controllo di priorità e override
+│   │   ├── motor_control.py        # Attuazione con controllo di priorità e override (via `comanda_tool`)
 │   │   ├── nervous_system.py       # Sistema nervoso: audit log degli eventi, segnali, esecuzioni dei nodi
 │   │   ├── statistiche_eventi.py   # Indicatori del sistema nervoso (GET /events/stats)
 │   │   ├── statistiche_grafo.py    # Statistiche per i grafici: nodi del grafo e segnali nel tempo
 │   │   └── baseTool.py, sensor_tools.py, event_log.py, tool_wrapper.py, medical_tools.py   # Alias dei vecchi nomi
 │   ├── db/
-│   │   ├── database.py             # Inizializzazione e migrazioni dello schema
+│   │   ├── database.py             # Inizializzazione del database (lancia le migrazioni)
+│   │   ├── migrazioni.py           # Migrazioni Alembic all'avvio (o verifica con LANGBRAIN_MIGRAZIONI=manuale)
 │   │   ├── schema.py               # Schema delle tabelle (events, signals, node_runs, ...)
 │   │   └── scenario.py             # Scenari di dati riproducibili
 │   ├── api/
@@ -238,6 +246,7 @@ LangBrain/
 │   │   └── i18n/                   # Testi delle pagine in italiano e inglese
 │   ├── serve.py                    # `python -m app.serve`: supervisore uvicorn con più worker
 │   └── checkpointer.py             # Checkpointer LangGraph persistente (Postgres)
+├── migrations/                     # Revisioni Alembic dello schema (migrations/versions/)
 ├── examples/
 │   ├── avvia_demo.py               # Server + scenario di prova + pagina web del grafo
 │   ├── crea_scenario.py            # Azzera un database e crea uno scenario di prova
@@ -248,11 +257,14 @@ LangBrain/
 │       └── demo_medical_homeostasis.py # Omeostasi fisiologica e risoluzione di patologie
 ├── scripts/
 │   └── scansione_sicurezza.sh      # Scansione di segreti e dipendenze
-├── tests/                          # Suite pytest (database temporanei, nessun LLM reale)
+├── tests/                          # Suite pytest (ogni database temporaneo è uno schema Postgres, nessun LLM reale)
 ├── tests_windows/                  # Gli stessi test con percorsi adatti a Windows, più quelli scritti su Windows
 └── docs/
     ├── HOW_TO_CUSTOMIZE.md / .en.md # Guida alla personalizzazione, mappatura API, estensioni
     ├── PROJECT_STATUS.md / .en.md  # Stato del progetto, limiti noti e roadmap
+    ├── DISPOSITIVI_REALI.md        # Collegare un dispositivo vero (adattatore HTTP) e stato fisico
+    ├── MIGRAZIONI.md               # Migrazioni dello schema con Alembic
+    ├── OSSERVABILITA.md            # Metriche, traccia `traceparent`, protezione dei modelli (con monitoraggio/allarmi.yml)
     ├── API_SMOKE_TEST.md           # Smoke test dell'API con curl (Bash)
     └── API_SMOKE_TEST_WINDOWS.ps1  # Smoke test dell'API per PowerShell
 ```
@@ -297,12 +309,15 @@ Le demo 3 e 4 usano un proprio schema nel database (`demo_gerarchia`, `demo_medi
 ## 🧪 Test e Controlli
 
 ```bash
-python -m pytest tests                 # intera suite: database temporanei, nessuna chiamata a LLM reali
+docker compose -f docker-compose.test.yml up -d    # Postgres usa e getta per i test (porta 55433, nessun volume)
+export TEST_PG_URL=postgresql://postgres:prova@localhost:55433/langbrain_test
+export TEST_DATABASE_URL=$TEST_PG_URL              # anche i test specifici di Postgres (tests/test_postgres.py)
+python -m pytest tests                 # intera suite: uno schema per test, nessuna chiamata a LLM reali
 python -m pytest tests_windows         # su Windows: stessi test con percorsi adatti, più quelli scritti lì
 bash scripts/scansione_sicurezza.sh    # segreti e dipendenze vulnerabili (servono gitleaks e pip-audit)
 ```
 
-Gli stessi controlli girano in CI a ogni push (`.github/workflows/ci.yml`). Per verificare a mano un server in esecuzione: [smoke test Bash](docs/API_SMOKE_TEST.md) o [PowerShell per Windows](docs/API_SMOKE_TEST_WINDOWS.ps1) (attenzione: eseguono un reset del database del server, usali su un'istanza di prova, per esempio quella di `examples/avvia_demo.py`).
+Senza `TEST_PG_URL` la suite si ferma subito con un messaggio. Su PowerShell: `$env:TEST_PG_URL = "..."`. Gli stessi controlli girano in CI a ogni push (`.github/workflows/ci.yml`). Per verificare a mano un server in esecuzione: [smoke test Bash](docs/API_SMOKE_TEST.md) o [PowerShell per Windows](docs/API_SMOKE_TEST_WINDOWS.ps1) (attenzione: eseguono un reset del database del server, usali su un'istanza di prova, per esempio quella di `examples/avvia_demo.py`).
 
 ---
 
