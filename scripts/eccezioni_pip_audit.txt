@@ -1,0 +1,15 @@
+# Vulnerabilità note accettate TEMPORANEAMENTE da scripts/scansione_sicurezza.sh (passo 4, pip-audit).
+#
+# Una riga per vulnerabilità:  ID  SCADENZA(AAAA-MM-GG)  motivo
+# Un'eccezione vale fino alla sua scadenza compresa; il giorno dopo la scansione torna a fallire, finché qualcuno non la
+# rinnova (con un motivo aggiornato) o, meglio, aggiorna la dipendenza e toglie la riga. Si accetta solo una vulnerabilità
+# senza versione corretta disponibile e con un'analisi di esposizione scritta qui sotto.
+#
+# orjson 3.13.0 (ultima versione su PyPI al 2026-12-11; nessuna versione corretta). Il codice di LangBrain non usa
+# orjson: lo importano solo langgraph.store.postgres (lo Store di LangGraph, non usato), langgraph_sdk
+# (client di LangGraph Server, non usato) e langsmith (serializza con orjson solo con il tracing LangSmith attivo, non
+# configurato). Il checkpointer Postgres non lo usa. Azione: aggiornare orjson appena esce la correzione e togliere le righe.
+PYSEC-2026-4403  2027-01-10  orjson: collisioni di hash in loads() (CVE-2026-111182)
+PYSEC-2026-4404  2027-01-10  orjson: heap overflow in dumps() (CVE-2026-111186)
+PYSEC-2026-4405  2027-01-10  orjson: use-after-free in loads() su memoryview rilasciata (CVE-2026-111189)
+PYSEC-2026-4406  2027-01-10  orjson: heap overflow in dumps() su array annidati (CVE-2026-120506)
