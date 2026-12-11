@@ -1202,7 +1202,8 @@ async def reset_system_state():
     await gestore_timer.assicura_tabella()
     async with archivio.motore(DB_PATH).begin() as db:
         await db.execute(delete(schema.agent_models))
-        await db.execute(delete(schema.hitl_scadenze))
+        # solo le scadenze del grafo del core: quelle di altri grafi sulla stessa tabella non sono sue
+        await db.execute(delete(schema.hitl_scadenze).where(schema.hitl_scadenze.c.ambito == gestore_timer.ambito))
     await svuota_checkpoint()
 
     # 2. Resetta HITL manager

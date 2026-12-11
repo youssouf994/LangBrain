@@ -1073,7 +1073,9 @@ is `max_wait_seconds` of `POST /hitl/config` if set (`null` clears it and the de
 
 A `SISTEMA` decision can also be sent by hand with `POST /graph/resume`. If the operator answers in time the timer
 closes; a resume after the expiry answers `409`. Deadlines are in the database (table `hitl_scadenze`) and survive restarts
-together with the interrupts. With the timer off `max_wait_seconds` is only metadata and is shown in the payload as
+together with the interrupts. Each row carries the `ambito` (scope) of its graph (`langbrain` for the core graph): another graph
+that uses `GestoreTimerHitl` on the same database passes its own `ambito=` and only sees, resumes and deletes its own deadlines.
+With the timer off `max_wait_seconds` is only metadata and is shown in the payload as
 maximum wait.
 
 ### B. Interrupts and resuming the graph

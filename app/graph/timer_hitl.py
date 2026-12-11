@@ -16,8 +16,10 @@ La durata è `max_wait_seconds` di POST /hitl/config se impostato, altrimenti `t
 Le scadenze sono nel database, quindi sopravvivono ai riavvii insieme agli interrupt del checkpointer.
 
 Lo stesso gestore serve anche altri grafi (per esempio quello di un nodo installato): a chi lo crea basta passare il
-grafo, il database, e se servono regole proprie quando il timer è attivo, quanto dura, che cosa fa alla scadenza e
-per quali tipi di interrupt vale.
+grafo, il database, un `ambito` proprio, e se servono regole proprie quando il timer è attivo, quanto dura, che cosa fa
+alla scadenza e per quali tipi di interrupt vale. L'ambito separa le scadenze dei grafi che condividono la tabella: ogni
+gestore legge, riprende e cancella soltanto le sue (prima un gestore cancellava le scadenze che non trovava nel proprio
+grafo, comprese quelle degli altri).
 """
 
 import asyncio
@@ -28,7 +30,7 @@ import time
 from datetime import datetime, timezone
 from typing import Any, Callable
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, inspect, select, update
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.core import archivio, contesto, multiprocesso
@@ -47,6 +49,9 @@ INTERVALLO_CONTROLLO_SECONDI = 1.0
 STATO_ATTESA = "attesa"
 STATO_SCADUTA_IN_ATTESA = "scaduta_in_attesa"
 STATO_ERRORE = "errore"
+
+# Ambito delle scadenze del grafo del core; un altro grafo ne passa uno suo a `GestoreTimerHitl`.
+AMBITO_PREDEFINITO = "langbrain"
 
 scadenze = schema.hitl_scadenze
 _COLONNE = (scadenze.c.interrupt_id, scadenze.c.tipo, scadenze.c.creato_il, scadenze.c.scade_il,
@@ -74,12 +79,37 @@ def _iso(epoca: float) -> str:
     return datetime.fromtimestamp(epoca, tz=timezone.utc).isoformat(timespec="seconds")
 
 
+def _porta_tabella_all_ambito(connessione_sincrona) -> None:
+    """
+    Una tabella delle scadenze creata fuori da Alembic prima della colonna `ambito` (per esempio nello schema proprio di un nodo)
+    riceve la colonna e la nuova chiave primaria, come fa la revisione 0003 sul database del core.
+    """
+    ispettore = inspect(connessione_sincrona)
+    nome_tabella = connessione_sincrona.dialect.identifier_preparer.format_table(scadenze)
+    if "ambito" not in {c["name"] for c in ispettore.get_columns(scadenze.name)}:
+        connessione_sincrona.exec_driver_sql(
+            f"ALTER TABLE {nome_tabella} ADD COLUMN ambito VARCHAR(100) NOT NULL DEFAULT '{AMBITO_PREDEFINITO}'")
+    chiave = ispettore.get_pk_constraint(scadenze.name)
+    if list(chiave.get("constrained_columns") or []) != ["ambito", "thread_id"]:
+        if chiave.get("name"):
+            connessione_sincrona.exec_driver_sql(f'ALTER TABLE {nome_tabella} DROP CONSTRAINT "{chiave["name"]}"')
+        connessione_sincrona.exec_driver_sql(f"ALTER TABLE {nome_tabella} ADD PRIMARY KEY (ambito, thread_id)")
+        logger.info("[TimerHITL] Tabella delle scadenze portata alla colonna 'ambito'.")
+
+
 class GestoreTimerHitl:
     def __init__(self, ottieni_grafo: Callable[[], Any], db_path: str = DB_PATH, orologio: Callable[[], float] = time.time,
                  attivo: Callable[[], bool] = timer_attivo, durata: Callable[[], int | None] = durata_timer_secondi,
-                 azione: Callable[[], str] | None = None, tipi: frozenset[str] | None = None):
-        """`tipi`: i tipi di interrupt (campo "type" del payload) con il timer; None: tutti."""
+                 azione: Callable[[], str] | None = None, tipi: frozenset[str] | None = None,
+                 ambito: str = AMBITO_PREDEFINITO):
+        """
+        `tipi`: i tipi di interrupt (campo "type" del payload) con il timer; None: tutti.
+        `ambito`: il nome del grafo nella tabella delle scadenze; due grafi sullo stesso database ne usano due diversi.
+        """
+        if not ambito:
+            raise ValueError("Serve un ambito non vuoto per il timer HITL.")
         self._ottieni_grafo = ottieni_grafo
+        self.ambito = ambito
         self.db_path = db_path
         self._orologio = orologio
         self._attivo = attivo
@@ -101,6 +131,12 @@ class GestoreTimerHitl:
     async def assicura_tabella(self) -> None:
         async with archivio.motore(self.db_path).begin() as db:
             await db.run_sync(archivio.crea_tabelle, schema.metadata, [scadenze])
+            await db.run_sync(_porta_tabella_all_ambito)
+
+    def _mia(self, thread_id: str | None = None):
+        """La condizione SQL delle righe di questo gestore (e del thread, se indicato)."""
+        condizione = scadenze.c.ambito == self.ambito
+        return condizione if thread_id is None else condizione & (scadenze.c.thread_id == thread_id)
 
     # ------------------------------------------------------------------ lettura dello stato del grafo
 
@@ -121,12 +157,12 @@ class GestoreTimerHitl:
 
     async def _riga(self, thread_id: str):
         async with archivio.motore(self.db_path).connect() as db:
-            riga = (await db.execute(select(*_COLONNE).where(scadenze.c.thread_id == thread_id))).first()
+            riga = (await db.execute(select(*_COLONNE).where(self._mia(thread_id)))).first()
         return tuple(riga) if riga else None
 
     async def _elimina(self, thread_id: str) -> None:
         async with archivio.motore(self.db_path).begin() as db:
-            await db.execute(delete(scadenze).where(scadenze.c.thread_id == thread_id))
+            await db.execute(delete(scadenze).where(self._mia(thread_id)))
 
     async def sincronizza(self, thread_id: str) -> dict[str, Any]:
         """
@@ -149,8 +185,8 @@ class GestoreTimerHitl:
                       "durata_secondi": durata, "stato": STATO_ATTESA}
             motore = archivio.motore(self.db_path)
             async with motore.begin() as db:
-                await db.execute(archivio.inserimento(motore, scadenze).values(thread_id=thread_id, **valori)
-                                 .on_conflict_do_update(index_elements=[scadenze.c.thread_id], set_=valori))
+                await db.execute(archivio.inserimento(motore, scadenze).values(ambito=self.ambito, thread_id=thread_id, **valori)
+                                 .on_conflict_do_update(index_elements=[scadenze.c.ambito, scadenze.c.thread_id], set_=valori))
             riga = await self._riga(thread_id)
         return self._stato(riga, in_pausa=True, tipo=tipo)
 
@@ -185,10 +221,11 @@ class GestoreTimerHitl:
         return stato
 
     async def elenco(self) -> list[dict[str, Any]]:
-        """Tutte le richieste in attesa con scadenza registrata, dalla più urgente."""
+        """Le richieste di questo grafo in attesa con scadenza registrata, dalla più urgente."""
         try:
             async with archivio.motore(self.db_path).connect() as db:
-                righe = (await db.execute(select(scadenze.c.thread_id, *_COLONNE).order_by(scadenze.c.scade_il))).all()
+                righe = (await db.execute(select(scadenze.c.thread_id, *_COLONNE).where(self._mia())
+                                          .order_by(scadenze.c.scade_il))).all()
         except SQLAlchemyError:
             return []
         risultato = []
@@ -210,7 +247,7 @@ class GestoreTimerHitl:
             async with archivio.motore(self.db_path).connect() as db:
                 scadute = (await db.execute(
                     select(scadenze.c.thread_id, scadenze.c.interrupt_id, scadenze.c.durata_secondi)
-                    .where(scadenze.c.stato == STATO_ATTESA, scadenze.c.scade_il <= self._orologio())
+                    .where(self._mia(), scadenze.c.stato == STATO_ATTESA, scadenze.c.scade_il <= self._orologio())
                 )).all()
         except SQLAlchemyError:
             return []
@@ -267,7 +304,7 @@ class GestoreTimerHitl:
 
     async def _imposta_stato(self, thread_id: str, stato: str) -> None:
         async with archivio.motore(self.db_path).begin() as db:
-            await db.execute(update(scadenze).where(scadenze.c.thread_id == thread_id).values(stato=stato))
+            await db.execute(update(scadenze).where(self._mia(thread_id)).values(stato=stato))
 
     async def sorveglia(self) -> None:
         """Ciclo di controllo da eseguire come task in background per tutta la vita dell'applicazione."""

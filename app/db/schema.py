@@ -160,8 +160,11 @@ agent_models = Table(
 )
 
 # Scadenze dei timer HITL (vedi `app/graph/timer_hitl.py`); gli istanti sono epoche in secondi.
+# `ambito` = il grafo a cui appartiene la scadenza (`langbrain` per quello del core): ogni `GestoreTimerHitl` legge, riprende e
+# cancella solo le proprie, così più grafi possono condividere la tabella. Aggiunta dalla revisione Alembic 0003.
 hitl_scadenze = Table(
     "hitl_scadenze", metadata,
+    Column("ambito", String(100), primary_key=True, server_default=text("'langbrain'")),
     Column("thread_id", String(255), primary_key=True),
     Column("interrupt_id", Text, nullable=False),
     Column("tipo", Text),

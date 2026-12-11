@@ -907,7 +907,7 @@ Con `timer_attivo = 1`, ogni volta che il grafo si ferma in attesa dell'operator
 
 - **`respingi`**: la richiesta viene respinta in automatico (nessuna azione fisica viene eseguita).
 
-Una decisione `SISTEMA` può anche essere inviata a mano con `POST /graph/resume`. Se l'operatore risponde in tempo il timer si chiude; una ripresa dopo la scadenza risponde `409`. Le scadenze sono nel database (tabella `hitl_scadenze`) e sopravvivono ai riavvii insieme agli interrupt. Con il timer spento `max_wait_seconds` è solo un metadato e si vede nel payload come attesa massima.
+Una decisione `SISTEMA` può anche essere inviata a mano con `POST /graph/resume`. Se l'operatore risponde in tempo il timer si chiude; una ripresa dopo la scadenza risponde `409`. Le scadenze sono nel database (tabella `hitl_scadenze`) e sopravvivono ai riavvii insieme agli interrupt. Ogni riga porta l'`ambito` del suo grafo (`langbrain` per quello del core): un altro grafo che usa `GestoreTimerHitl` sullo stesso database passa un suo `ambito=` e vede, riprende e cancella soltanto le proprie scadenze. Con il timer spento `max_wait_seconds` è solo un metadato e si vede nel payload come attesa massima.
 
 ### B. Gestione dell'Interrupt e Resume del Grafo
 
