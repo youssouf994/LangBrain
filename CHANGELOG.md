@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+### Several tenants on one engine: queue, dispatcher, per-tenant keys (2026-12-11)
+
+- **Tenant context** (`app/core/tenant.py`). `con_tenant(...)` puts the tenant in a `ContextVar`; every connection the archive
+  takes inside it carries `app.tenant_id` for Postgres Row Level Security (only written when it changes: no cost without a
+  tenant). `thread_id_di(tenant, id)` = `"<tenant>:<id>"`; `nodo_set_tenant` is the first node of a multi-tenant graph.
+- **Job queue** (`app/core/coda_lavori.py`, table `work_queue`, migration 0004). `SELECT ... FOR UPDATE SKIP LOCKED`, retries
+  with a growing wait, recovery of jobs left `running` by a crashed process, `dedup_key` unique while the job is open. A job's file
+  is encrypted with its tenant's key and deleted when the job is done. `[coda] paralleli` / `tentativi` (`[queue] parallel` / `attempts`).
+- **Dispatcher** (`app/core/smistatore.py`). Round-robin across tenants, at most `paralleli` jobs at once, each run inside its
+  tenant's context. Nodes declare handlers in `Estensione.lavori`; the API starts it (leader only) when there is at least one.
+- **Per-tenant keys** (`app/core/custode_chiavi.py`, table `tenant_keys`). Envelope encryption: a data key per tenant, wrapped by
+  the master key `LANGBRAIN_CHIAVE_PRINCIPALE` (or `LANGBRAIN_MASTER_KEY`); `distruggi` = crypto-shredding; rotation with
+  several master keys and `ricifra_chiavi()`. `CustodeChiavi` is the interface a customer-held key will implement later.
+- **Dependencies.** New: `cryptography==50.0.2` (+ `cffi`, `pycparser`). `orjson` is gone: `langgraph-checkpoint-postgres`
+  3.3.0, `langsmith` 0.16.12 and `langgraph-sdk` 0.4.16 use `meteorjson`, the fork of orjson with the security fixes
+  maintained by Trail of Bits. The four temporary pip-audit exceptions for orjson are removed (`pip-audit` is clean without them).
+
 ### HITL deadlines scoped per graph; parallel checkpoint writes (2026-12-11)
 
 - **Timer scope (migration 0003).** `hitl_scadenze` has a new `ambito` column, and the primary key becomes (`ambito`, `thread_id`).

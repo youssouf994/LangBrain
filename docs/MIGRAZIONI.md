@@ -11,6 +11,7 @@ configurazione), `app/db/migrazioni.py` (come l'applicazione le esegue). Il data
 | Revisione `0001` | la **baseline**: lo schema com'era prima di Alembic, con una copia congelata delle definizioni. Su un database nuovo crea tutto; su un database di una versione precedente (tabelle già presenti, magari con meno colonne) aggiunge le colonne e gli indici che mancano, senza toccare i dati. |
 | Revisione `0002` | tabella `device_state` (stato fisico dei dispositivi, [`DISPOSITIVI_REALI.md`](DISPOSITIVI_REALI.md)). |
 | Revisione `0003` | colonna `ambito` in `hitl_scadenze` e chiave primaria (`ambito`, `thread_id`): ogni grafo vede e cancella solo le proprie scadenze del timer HITL. Le righe esistenti vanno al core (`langbrain`). |
+| Revisione `0004` | tabelle `work_queue` (coda dei lavori dei tenant) e `tenant_keys` (chiavi dei dati dei tenant, cifrate): vedi `HOW_TO_CUSTOMIZE.md`, sezione 11. |
 | Tabella `alembic_version` | la revisione in cui si trova il database. |
 
 All'avvio `Database.init_db()` porta il database all'ultima revisione, dentro il blocco di avvio (con più processi parte uno alla volta, con in

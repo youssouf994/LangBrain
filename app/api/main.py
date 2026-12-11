@@ -53,6 +53,7 @@ from app.db.database import Database
 from app.graph.builder import build_graph
 from app.graph.hitl_config import NON_IMPOSTATO, HitlConfigSchema, hitl_manager
 from app.graph.timer_hitl import GestoreTimerHitl, timer_attivo
+from app.core.smistatore import crea_smistatore
 from app.MAO.model_access_object import PROVIDER_NOTI, Mao, normalizza_provider
 from app.tools.nervous_system import NervousSystem as EventLog  # nome storico: i vecchi test lo sostituiscono con patch
 from app.tools.statistiche_eventi import riassumi_eventi
@@ -190,6 +191,10 @@ async def lifespan(app: FastAPI):
     # ...e quelli dei nodi installati (es. lettura di una casella di posta, scadenze proprie).
     compiti_estensioni = [asyncio.create_task(multiprocesso.compito_leader(f"{e.nome}.{compito.__name__}", compito))
                           for e in carica_estensioni() for compito in e.compiti]
+    # La coda dei lavori dei tenant parte solo se un nodo installato ne gestisce almeno un tipo.
+    smistatore = crea_smistatore(carica_estensioni())
+    if smistatore is not None:
+        compiti_estensioni.append(asyncio.create_task(multiprocesso.compito_leader("coda_lavori", smistatore.sorveglia)))
     try:
         yield
     finally:

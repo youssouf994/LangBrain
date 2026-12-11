@@ -1243,6 +1243,7 @@ plain framework. An extension declares what it brings:
 | `permessi`, `rotte_pubbliche` | the minimum role of each of its routes `{(method, path): Ruolo}`, and its public pages: an unclassified route needs the admin key |
 | `nav` | entries of the top bar shared by the pages (`VoceNav(page, href, text key, order)`; the core's settings entry is 100) |
 | `compiti`, `chiusure` | async functions run in the background while the API runs, and called at shutdown |
+| `lavori` | the handlers of the job types of the tenants' queue `{kind: async (job, queue)}`: with at least one the API starts the dispatcher (section 11) |
 | `moduli_prompt`, `alias_prompt` | modules that define their own prompts (`definisci_prompt`) and the English names of their keys in `[prompts]` |
 | `testi` | a folder with `<language>.json`: its sections are merged with those of the core (`common` + one section per page) |
 | `sorgenti`, `campi` | the TOML file of the node (path, header, loader that validates it, page that shows it as a tab) and its fields in the settings page |
@@ -1265,3 +1266,46 @@ ESTENSIONE = Estensione(
 A node should use the generic APIs of the core instead of its own copies: `GET /events/stats`, `/graph/stats`,
 `/signals/stats` for charts, `/effectors` for the things it acts on, `/config/api/*` for its settings. Everything is an
 API call: integration from the backend is the first-class way to use LangBrain.
+
+## 11. Several tenants on one engine: queue, dispatcher, keys
+
+One engine can serve several companies (tenants). The tenant is a **piece of data** that goes with the work, not a part of
+the graph: the same graph serves everyone.
+
+**Tenant context** ([`app/core/tenant.py`](../app/core/tenant.py)). `con_tenant("acme")` opens the context; inside it,
+`tenant_corrente()` / `richiedi_tenant()` read it anywhere (tasks created there included). The archive writes the tenant to
+Postgres `app.tenant_id` on every connection taken inside the context, so a table with Row Level Security filters by itself:
+
+```sql
+ALTER TABLE documents ENABLE ROW LEVEL SECURITY;
+CREATE POLICY per_tenant ON documents USING (tenant_id = current_setting('app.tenant_id', true));
+```
+
+> RLS does not apply to a superuser or a role with `BYPASSRLS`: in production the user of `LANGBRAIN_DB_URL` must be an ordinary role.
+
+The LangGraph thread of a job is `thread_id_di(tenant, id)` = `"acme:42"`, and the first node of the graph is
+`nodo_set_tenant`: it writes the tenant to the state and refuses a thread of another tenant. Whoever resumes a thread (an
+HITL answer, for example) opens `con_tenant(tenant_del_thread(thread_id))`.
+
+**Job queue** ([`app/core/coda_lavori.py`](../app/core/coda_lavori.py), table `work_queue`). Whoever receives something to
+work on queues it and answers at once: `await CodaLavori().accoda("acme", "invoice", data, contenuto=file, chiave=sha)`.
+States `pending` → `running` → `done` | `failed`; an error retries after a growing wait (5 s, 10 s... up to 5 minutes) for
+`[queue] attempts` times; a job `running` for more than 30 minutes (crashed process) goes back to the queue. `chiave` avoids
+queueing the same job twice while it is open. The file is encrypted with the tenant's key and deleted when the job is `done`.
+
+**Dispatcher** ([`app/core/smistatore.py`](../app/core/smistatore.py)). Takes jobs **in turn across tenants** (one per tenant
+at a time: a tenant with 300 does not go ahead of one with 2), at most `[queue] parallel` at once, and runs each inside
+`con_tenant` of its tenant. A node declares its handlers in `Estensione.lavori`; the API starts the dispatcher only if there
+is at least one, in the leader process only.
+
+```toml
+[queue]           # [coda]
+parallel = 4      # paralleli: jobs run at once
+attempts = 3      # tentativi: attempts per job before `failed`
+```
+
+**Per-tenant keys** ([`app/core/custode_chiavi.py`](../app/core/custode_chiavi.py), table `tenant_keys`). Each tenant has a
+data key, stored encrypted with the master key `LANGBRAIN_CHIAVE_PRINCIPALE` (or `LANGBRAIN_MASTER_KEY`; never in the
+database; generate one with `python -c "from app.core.custode_chiavi import genera_chiave_principale as g; print(g())"`).
+`distruggi(tenant)` deletes the data key: everything the tenant had encrypted becomes unreadable, backups included. Rotation:
+several master keys separated by commas (the first encrypts), then `ricifra_chiavi()`.

@@ -7,7 +7,8 @@ Il timestamp degli eventi e dei segnali è UTC; `come_testo` lo riporta al forma
 
 from datetime import datetime, timezone
 
-from sqlalchemy import Column, DateTime, Float, Index, Integer, MetaData, String, Table, Text, func, text
+from sqlalchemy import (BigInteger, Column, DateTime, Float, Identity, Index, Integer, LargeBinary, MetaData, String, Table, Text,
+                        func, text)
 
 metadata = MetaData()
 
@@ -184,4 +185,41 @@ device_state = Table(
     Column("unit", Text),
     Column("source", Text, nullable=False, server_default=text("'observed'")),
     Column("updated_at", DateTime, default=adesso_utc, server_default=func.current_timestamp()),
+)
+
+# Coda dei lavori (vedi `app/core/coda_lavori.py`): ogni riga è un lavoro di un tenant per un tipo di gestore (per esempio una
+# fattura da leggere). `status`: pending -> running -> done | failed. `content` è il file del lavoro cifrato con la chiave del
+# tenant e si cancella quando il lavoro finisce. `dedup_key` (per esempio lo SHA del file) evita di accodare due volte lo stesso
+# lavoro mentre il primo è ancora aperto. Aggiunta dalla revisione Alembic 0004.
+work_queue = Table(
+    "work_queue", metadata,
+    Column("id", BigInteger, Identity(), primary_key=True),
+    Column("tenant_id", String(100), nullable=False),
+    Column("kind", String(100), nullable=False),
+    Column("dedup_key", Text),
+    Column("payload", Text, nullable=False, server_default=text("'{}'")),
+    Column("content", LargeBinary),
+    Column("filename", Text),
+    Column("status", String(20), nullable=False, server_default=text("'pending'")),
+    Column("attempts", Integer, nullable=False, server_default=text("0")),
+    Column("max_attempts", Integer, nullable=False),
+    Column("error", Text),
+    Column("available_at", DateTime, nullable=False),
+    Column("created_at", DateTime, nullable=False),
+    Column("taken_at", DateTime),
+    Column("taken_by", Text),
+    Column("finished_at", DateTime),
+    Index("idx_work_queue_ready", "status", "available_at"),
+    Index("idx_work_queue_tenant", "tenant_id", "status"),
+    Index("uq_work_queue_open_key", "tenant_id", "kind", "dedup_key", unique=True,
+          postgresql_where=text("dedup_key IS NOT NULL AND status IN ('pending', 'running')")),
+)
+
+# Chiavi dei dati di ogni tenant (vedi `app/core/custode_chiavi.py`), cifrate con la chiave principale: mai in chiaro nel
+# database. Cancellare la riga rende illeggibile tutto ciò che il tenant ha cifrato. Aggiunta dalla revisione Alembic 0004.
+tenant_keys = Table(
+    "tenant_keys", metadata,
+    Column("tenant_id", String(100), primary_key=True),
+    Column("wrapped_key", LargeBinary, nullable=False),
+    Column("created_at", DateTime, nullable=False),
 )
