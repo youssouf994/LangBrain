@@ -17,7 +17,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from app.core.constants import FINESTRA_SEGNALI_ORE_PREDEFINITA, is_control_flag
+from app.core.constants import (CODA_PARALLELI_PREDEFINITI, CODA_TENTATIVI_PREDEFINITI, FINESTRA_SEGNALI_ORE_PREDEFINITA,
+                                is_control_flag)
 
 logger = logging.getLogger(__name__)
 
@@ -124,6 +125,8 @@ class Configurazione:
     demo_conflitto_all_avvio: bool = False
     demo_pagina_web: bool = True
     finestra_segnali_ore: float = FINESTRA_SEGNALI_ORE_PREDEFINITA   # `[segnali] finestra_ore`: quanto indietro arrivano i segnali nello stato
+    coda_paralleli: int = CODA_PARALLELI_PREDEFINITI      # `[coda] paralleli`: lavori della coda eseguiti insieme (app/core/coda_lavori.py)
+    coda_tentativi: int = CODA_TENTATIVI_PREDEFINITI      # `[coda] tentativi`: quante volte si prova un lavoro prima di darlo per fallito
     prompt: dict[str, str] = field(default_factory=dict)
     llm_soglia_errori: int = 5            # `[llm.protezione]`: errori di fila che aprono l'interruttore di un modello
     llm_pausa_secondi: float = 60.0       # ...e per quanto resta aperto
@@ -321,7 +324,7 @@ def _interruttore(sezione: str, nome: str, valore: Any) -> bool:
 # usano gli italiani; `[effectors.*]` è il nome del corpo umano di `[devices.*]` / `[dispositivi.*]`. Un file che usa entrambi i nomi per la stessa voce è rifiutato.
 LINGUE = ("it", "en")
 _SEZIONI_EN = {"general": "generale", "policy": "politica", "devices": "dispositivi", "effectors": "dispositivi", "prompts": "prompt",
-               "organism": "organismo", "signals": "segnali", "physical_state": "stato_fisico"}
+               "organism": "organismo", "signals": "segnali", "physical_state": "stato_fisico", "queue": "coda"}
 _CHIAVI_EN = {
     "generale": {"language": "lingua"},
     "llm": {"provider_order": "ordine_provider", "fallback_models": "modelli_di_ripiego", "protection": "protezione",
@@ -332,6 +335,7 @@ _CHIAVI_EN = {
     "demo": {"seed_conflict_at_start": "conflitto_all_avvio", "web_page": "pagina_web"},
     "politica": {"unlisted_devices": "dispositivi_non_elencati", "unlisted_effectors": "dispositivi_non_elencati"},
     "segnali": {"window_hours": "finestra_ore"},
+    "coda": {"parallel": "paralleli", "attempts": "tentativi"},
     "organismo": {"external_actors": "attori_esterni"},
     "prompt": {"brain_escalation_user": "brain_escalation_utente", "routine_check": "controllo_macro"},  # + alias delle estensioni
 }
@@ -482,6 +486,17 @@ def costruisci_configurazione(dati: dict[str, Any]) -> Configurazione:
     if not isinstance(finestra, (int, float)) or isinstance(finestra, bool) or not 0 < finestra <= 24 * 90:
         raise ErroreConfigurazione("[segnali] 'finestra_ore' deve essere un numero maggiore di zero e al massimo 2160 (90 giorni).")
 
+    coda = _sezione(dati, "coda")
+    ignote = set(coda) - {"paralleli", "tentativi"}
+    if ignote:
+        raise ErroreConfigurazione(f"[coda] voci sconosciute: {', '.join(sorted(ignote))} (ammesse: paralleli, tentativi).")
+    coda_paralleli = coda.get("paralleli", CODA_PARALLELI_PREDEFINITI)
+    if not isinstance(coda_paralleli, int) or isinstance(coda_paralleli, bool) or not 1 <= coda_paralleli <= 256:
+        raise ErroreConfigurazione("[coda] 'paralleli' deve essere un numero intero da 1 a 256.")
+    coda_tentativi = coda.get("tentativi", CODA_TENTATIVI_PREDEFINITI)
+    if not isinstance(coda_tentativi, int) or isinstance(coda_tentativi, bool) or not 1 <= coda_tentativi <= 20:
+        raise ErroreConfigurazione("[coda] 'tentativi' deve essere un numero intero da 1 a 20.")
+
     soglia_llm, pausa_llm, timeout_llm, budget_llm = _protezione_llm_da_dati(llm)
     stato_fisico = _sezione(dati, "stato_fisico")
     intervallo_stato = stato_fisico.get("intervallo_secondi", 300)
@@ -496,6 +511,8 @@ def costruisci_configurazione(dati: dict[str, Any]) -> Configurazione:
         stato_fisico_persistenza=_interruttore("stato_fisico", "persistenza", stato_fisico.get("persistenza", 1)),
         stato_fisico_intervallo_secondi=float(intervallo_stato),
         finestra_segnali_ore=float(finestra),
+        coda_paralleli=coda_paralleli,
+        coda_tentativi=coda_tentativi,
         hitl_timer_attivo=_interruttore("hitl", "timer_attivo", hitl.get("timer_attivo", 0)),
         hitl_timer_secondi=durata,
         hitl_azione_alla_scadenza=azione,

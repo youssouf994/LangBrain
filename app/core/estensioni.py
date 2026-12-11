@@ -6,6 +6,7 @@ dell'API. L'estensione dichiara tutto ciò che porta con sé:
   - rotte e pagine (`registra_rotte(app)`), con il ruolo minimo di ognuna (`permessi`) e le pagine pubbliche;
   - voci della barra di navigazione (`nav`);
   - compiti in background legati al ciclo di vita dell'API (`compiti`, `chiusure`);
+  - gestori dei lavori della coda dei tenant, per tipo (`lavori`: vedi app/core/smistatore.py);
   - prompt propri (`moduli_prompt`, `alias_prompt`);
   - testi delle pagine (`testi`: cartella con `<lingua>.json`, sezioni unite a quelle del core);
   - file e campi della pagina delle impostazioni (`sorgenti`, `campi`).
@@ -51,6 +52,7 @@ class Estensione:
     nav: tuple[VoceNav, ...] = ()
     compiti: tuple[Callable[[], Awaitable[None]], ...] = ()                              # funzioni async lanciate in background
     chiusure: tuple[Callable[[], Awaitable[None]], ...] = ()                             # funzioni async chiamate allo spegnimento
+    lavori: dict[str, Callable[..., Awaitable[None]]] = field(default_factory=dict)      # tipo di lavoro della coda -> gestore (app/core/smistatore.py)
     moduli_prompt: tuple[str, ...] = ()
     alias_prompt: dict[str, str] = field(default_factory=dict)                           # nome inglese -> nome italiano nel TOML
     testi: Path | None = None

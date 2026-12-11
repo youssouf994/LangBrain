@@ -40,7 +40,7 @@ logger = logging.getLogger(__name__)
 # `alembic_version` va eliminata con le altre: se restasse, Alembic crederebbe lo schema già aggiornato e non ricreerebbe le tabelle.
 # Le tabelle del checkpointer LangGraph non sono qui: le gestisce LangGraph (`app.checkpointer.svuota_checkpoint`).
 TABELLE_DA_SVUOTARE = ("events", "signals", "readings", "node_runs", "agents_registry", "agent_models", "hitl_scadenze", "device_state",
-                       "alembic_version")
+                       "work_queue", "tenant_keys", "alembic_version")
 
 # (nome, padre, target, peso, prompt)
 AGENTI_BASE = [

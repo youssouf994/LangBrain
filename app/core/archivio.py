@@ -170,6 +170,7 @@ def motore(percorso: str | None = None) -> AsyncEngine:
     nuovo = create_async_engine(url_driver, pool_pre_ping=True, pool_size=5, max_overflow=5, connect_args=argomenti)
     if schema:
         _crea_schema_al_collegamento(nuovo, schema)
+    _tenant_alla_presa(nuovo)
     _motori[url] = nuovo
     logger.info("[Archivio] Motore creato: %s", make_url(url).render_as_string(hide_password=True))
     return nuovo
@@ -188,6 +189,28 @@ def _crea_schema_al_collegamento(motore_pg: AsyncEngine, schema: str) -> None:
                 cursore.execute(f"SELECT pg_advisory_unlock({_CHIAVE_BLOCCO_SCHEMA})")
         finally:
             cursore.close()
+
+
+def _tenant_alla_presa(motore_pg: AsyncEngine) -> None:
+    """
+    Ogni connessione presa dal pool porta in `app.tenant_id` di Postgres il tenant del contesto (`app/core/tenant.py`), o
+    niente fuori da un contesto: le tabelle con Row Level Security filtrano su `current_setting('app.tenant_id', true)`.
+    Si scrive solo quando il valore cambia rispetto a quello già sulla connessione: senza tenant non costa nulla.
+    """
+    from app.core import tenant as modulo_tenant
+
+    @event.listens_for(motore_pg.sync_engine.pool, "checkout")
+    def _alla_presa(connessione_dbapi, record, _proxy):
+        voluto = modulo_tenant.tenant_corrente() or ""
+        if record.info.get("tenant", "") == voluto:
+            return
+        cursore = connessione_dbapi.cursor()
+        try:
+            # `voluto` è già validato (lettere, cifre, `_`, `.`, `-`): nessun apice può chiudere la stringa.
+            cursore.execute(f"SELECT set_config('app.tenant_id', '{voluto}', false)")
+        finally:
+            cursore.close()
+        record.info["tenant"] = voluto
 
 
 def inserimento(motore_db: AsyncEngine, tabella):

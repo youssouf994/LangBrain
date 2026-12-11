@@ -1050,6 +1050,7 @@ framework puro. Un'estensione dichiara ciò che porta con sé:
 | `permessi`, `rotte_pubbliche` | il ruolo minimo di ogni sua rotta `{(metodo, percorso): Ruolo}` e le sue pagine pubbliche: una rotta non classificata richiede la chiave amministratore |
 | `nav` | voci della barra in alto comune alle pagine (`VoceNav(pagina, href, chiave del testo, ordine)`; la voce delle impostazioni del core è 100) |
 | `compiti`, `chiusure` | funzioni async lanciate in background mentre l'API gira e chiamate allo spegnimento |
+| `lavori` | i gestori dei tipi di lavoro della coda dei tenant `{tipo: async (lavoro, coda)}`: con almeno uno l'API avvia lo smistatore (sezione 11) |
 | `moduli_prompt`, `alias_prompt` | moduli che definiscono prompt propri (`definisci_prompt`) e i nomi inglesi delle loro chiavi in `[prompt]` |
 | `testi` | una cartella con `<lingua>.json`: le sue sezioni si uniscono a quelle del core (`common` + una sezione per pagina) |
 | `sorgenti`, `campi` | il file TOML del nodo (percorso, intestazione, caricatore che lo valida, pagina che lo mostra come scheda) e i suoi campi nella pagina delle impostazioni |
@@ -1072,3 +1073,46 @@ ESTENSIONE = Estensione(
 Un nodo deve usare le API generiche del core invece di copie proprie: `GET /events/stats`, `/graph/stats`,
 `/signals/stats` per i grafici, `/effectors` per ciò su cui agisce, `/config/api/*` per le sue impostazioni. Tutto è una
 chiamata API: l'integrazione lato backend è il modo di primo livello per usare LangBrain.
+
+## 11. Più tenant su un motore: coda, smistatore, chiavi
+
+Un solo motore può servire più aziende (tenant). Il tenant è un **dato** che accompagna il lavoro, non una parte del grafo:
+lo stesso grafo serve tutti.
+
+**Contesto del tenant** ([`app/core/tenant.py`](../app/core/tenant.py)). `con_tenant("acme")` apre il contesto; dentro,
+`tenant_corrente()` / `richiedi_tenant()` lo leggono ovunque (anche nei task creati lì dentro). L'archivio scrive il tenant in
+`app.tenant_id` di Postgres su ogni connessione presa nel contesto, così una tabella con Row Level Security filtra da sola:
+
+```sql
+ALTER TABLE documenti ENABLE ROW LEVEL SECURITY;
+CREATE POLICY per_tenant ON documenti USING (tenant_id = current_setting('app.tenant_id', true));
+```
+
+> La RLS non vale per un superutente né per un ruolo con `BYPASSRLS`: l'utente di `LANGBRAIN_DB_URL` in produzione deve essere un ruolo normale.
+
+Il thread di LangGraph di un lavoro è `thread_id_di(tenant, id)` = `"acme:42"`, e il primo nodo del grafo è `nodo_set_tenant`:
+scrive il tenant nello stato e rifiuta un thread di un altro tenant. Chi riprende un thread (per esempio una risposta HITL)
+apre `con_tenant(tenant_del_thread(thread_id))`.
+
+**Coda dei lavori** ([`app/core/coda_lavori.py`](../app/core/coda_lavori.py), tabella `work_queue`). Chi riceve qualcosa da
+lavorare lo accoda e risponde subito: `await CodaLavori().accoda("acme", "fattura", dati, contenuto=file, chiave=sha)`. Stati
+`pending` → `running` → `done` | `failed`; un errore riprova dopo un'attesa crescente (5 s, 10 s... fino a 5 minuti) per
+`[coda] tentativi` volte; un lavoro `running` da più di 30 minuti (processo caduto) torna in coda. `chiave` evita di accodare
+due volte lo stesso lavoro finché è aperto. Il file è cifrato con la chiave del tenant e si cancella quando il lavoro è `done`.
+
+**Smistatore** ([`app/core/smistatore.py`](../app/core/smistatore.py)). Prende i lavori **a turno tra i tenant** (uno per
+tenant per volta: chi ne ha 300 non passa davanti a chi ne ha 2), al massimo `[coda] paralleli` insieme, ed esegue ognuno
+dentro `con_tenant` del suo tenant. Un nodo dichiara i gestori in `Estensione.lavori`; l'API avvia lo smistatore solo se ce
+n'è almeno uno, nel solo processo leader.
+
+```toml
+[coda]            # [queue]
+paralleli = 4     # parallel: lavori eseguiti insieme
+tentativi = 3     # attempts: tentativi per lavoro prima di `failed`
+```
+
+**Chiavi per tenant** ([`app/core/custode_chiavi.py`](../app/core/custode_chiavi.py), tabella `tenant_keys`). Ogni tenant ha
+una chiave dei dati, salvata cifrata con la chiave principale `LANGBRAIN_CHIAVE_PRINCIPALE` (mai nel database; si genera con
+`python -c "from app.core.custode_chiavi import genera_chiave_principale as g; print(g())"`). `distruggi(tenant)` cancella
+la chiave dei dati: tutto ciò che il tenant aveva cifrato diventa illeggibile, anche nei backup. Rotazione: più chiavi
+principali separate da virgola (si cifra con la prima), poi `ricifra_chiavi()`.

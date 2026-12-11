@@ -8,6 +8,10 @@ from typing import Any
 # Finestra predefinita (ore) dei segnali dei recettori tenuti nello stato del grafo: `[segnali] finestra_ore`.
 FINESTRA_SEGNALI_ORE_PREDEFINITA = 4.0
 
+# Coda dei lavori (app/core/coda_lavori.py): quanti lavori insieme e quanti tentativi per lavoro, se `[coda]` non dice altro.
+CODA_PARALLELI_PREDEFINITI = 4
+CODA_TENTATIVI_PREDEFINITI = 3
+
 # TTL di default in minuti per la scadenza automatica dei flag di controllo (es. REJECTED, BLOCKED)
 DEFAULT_FLAG_TTL_MINUTES = int(os.getenv("FLAG_TTL_MINUTES", "60"))
 
