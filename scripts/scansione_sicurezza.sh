@@ -9,7 +9,8 @@
 #   1. il file .env non è tracciato da git ed è ignorato;
 #   2. nessun segreto in tutta la cronologia git (tutti i rami): è ciò che un repository pubblico espone;
 #   3. nessun segreto nei file che verrebbero committati (tracciati e nuovi non ignorati): il .env reale resta fuori;
-#   4. nessuna vulnerabilità nota nelle dipendenze fissate in requirements.lock (database PyPI e OSV).
+#   4. nessuna vulnerabilità nota nelle dipendenze fissate in requirements.lock (database PyPI e OSV), salvo le eccezioni
+#      temporanee di scripts/eccezioni_pip_audit.txt (ID, scadenza, motivo): un'eccezione scaduta fa fallire la scansione.
 
 set -uo pipefail
 cd "$(git rev-parse --show-toplevel)"
@@ -52,8 +53,24 @@ else
 fi
 
 echo "[4/4] Dipendenze note vulnerabili (requirements.lock)"
+ignora=()
+eccezioni="scripts/eccezioni_pip_audit.txt"
+if [ -f "$eccezioni" ]; then
+  oggi="$(date -u +%Y-%m-%d)"
+  while read -r id scadenza motivo; do
+    case "$id" in ''|'#'*) continue ;; esac
+    if [[ ! "$scadenza" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then
+      segnala "eccezione $id senza scadenza valida (AAAA-MM-GG) in $eccezioni"
+    elif [[ "$oggi" > "$scadenza" ]]; then
+      segnala "eccezione $id scaduta il $scadenza: aggiornare la dipendenza o rinnovarla con un motivo ($eccezioni)"
+    else
+      ignora+=(--ignore-vuln "$id")
+      echo "  ! $id accettata fino al $scadenza: $motivo"
+    fi
+  done < <(tr -d '\r' < "$eccezioni")
+fi
 for servizio in pypi osv; do
-  if pip-audit -r requirements.lock --no-deps -s "$servizio" --progress-spinner off >/dev/null 2>&1; then
+  if pip-audit -r requirements.lock --no-deps -s "$servizio" --progress-spinner off "${ignora[@]}" >/dev/null 2>&1; then
     ok "nessuna vulnerabilità nota ($servizio)"
   else
     segnala "vulnerabilità o errore ($servizio): eseguire 'pip-audit -r requirements.lock --no-deps -s $servizio'"
