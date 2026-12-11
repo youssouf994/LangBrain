@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### HITL deadlines scoped per graph; parallel checkpoint writes (2026-12-11)
+
+- **Timer scope (migration 0003).** `hitl_scadenze` has a new `ambito` column, and the primary key becomes (`ambito`, `thread_id`).
+  `GestoreTimerHitl(..., ambito=...)` (default `langbrain`) reads, resumes, lists and deletes only its own rows. Before, a timer
+  deleted every expired deadline whose interrupt it could not find in its own graph, including those of other graphs on the same
+  table. Existing rows go to `langbrain`. A table created outside Alembic (a node's own schema) is brought to the new key by
+  `assicura_tabella`. `POST /system/reset` deletes only the core graph's deadlines.
+- **Checkpoint writes no longer queue.** `AsyncPostgresSaver` takes one `asyncio.Lock` per instance on every operation. With a
+  connection pool each operation already has its own connection, so the lock only serialised every checkpoint write of the
+  process. `checkpointer.senza_lock_globale(saver)` replaces it with a no-op when the saver uses a pool, but only if
+  `lock_usato_solo_per_la_connessione()` confirms, from the library source, that the lock guards nothing else. Otherwise the lock
+  stays and a warning is logged. A test fails if a LangGraph update changes this.
+
 ### Every command goes through `comanda_tool` (2026-12-09)
 
 - **No more bypasses.** `execute_tool_safely` and `force_execute_tool` (`app/tools/motor_control.py`), `POST /events/seed-conflict` and
