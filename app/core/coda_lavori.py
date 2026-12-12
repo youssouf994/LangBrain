@@ -107,7 +107,8 @@ class CodaLavori:
         scelto = (select(coda.c.id).where(*condizioni).order_by(coda.c.id).limit(1)
                   .with_for_update(skip_locked=True).scalar_subquery())
         istruzione = (update(coda).where(coda.c.id == scelto)
-                      .values(status=IN_CORSO, attempts=coda.c.attempts + 1, taken_at=adesso, taken_by=lavoratore)
+                      .values(status=IN_CORSO, attempts=coda.c.attempts + 1, taken_at=adesso, taken_by=lavoratore,
+                              waiting_reason=None)
                       .returning(coda.c.id, coda.c.tenant_id, coda.c.kind, coda.c.dedup_key, coda.c.payload, coda.c.filename,
                                  coda.c.attempts, coda.c.max_attempts))
         async with self._motore().begin() as db:
@@ -131,6 +132,25 @@ class CodaLavori:
         async with self._motore().connect() as db:
             righe = (await db.execute(select(coda.c.tenant_id).where(*condizioni).distinct().order_by(coda.c.tenant_id))).all()
         return [r[0] for r in righe]
+
+    async def segna_in_attesa(self, tenant: str, motivo: str | None) -> int:
+        """
+        Scrive accanto ai lavori `pending` del tenant perché non partono (`waiting_reason`; None lo toglie). Tocca solo le righe
+        con un motivo diverso, quindi chiamarla a ogni giro non riscrive niente. Restituisce quante righe ha cambiato.
+        """
+        condizioni = [coda.c.tenant_id == valida_tenant(tenant), coda.c.status == IN_ATTESA,
+                      coda.c.waiting_reason.is_distinct_from(motivo)]
+        async with self._motore().begin() as db:
+            esito = await db.execute(update(coda).where(*condizioni).values(waiting_reason=motivo))
+        return esito.rowcount
+
+    async def motivi_di_attesa(self, tenant: str) -> dict[str, int]:
+        """I motivi per cui i lavori pronti del tenant non partono, con quanti lavori per motivo."""
+        istruzione = (select(coda.c.waiting_reason, func.count())
+                      .where(coda.c.tenant_id == valida_tenant(tenant), coda.c.status == IN_ATTESA, coda.c.waiting_reason.is_not(None))
+                      .group_by(coda.c.waiting_reason))
+        async with self._motore().connect() as db:
+            return {motivo: numero for motivo, numero in (await db.execute(istruzione)).all()}
 
     # ------------------------------------------------------------------ esito
 

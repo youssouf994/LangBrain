@@ -209,6 +209,7 @@ work_queue = Table(
     Column("taken_at", DateTime),
     Column("taken_by", Text),
     Column("finished_at", DateTime),
+    Column("waiting_reason", Text),   # perché un lavoro pronto non parte (quota del tenant esaurita): revisione 0005
     Index("idx_work_queue_ready", "status", "available_at"),
     Index("idx_work_queue_tenant", "tenant_id", "status"),
     Index("uq_work_queue_open_key", "tenant_id", "kind", "dedup_key", unique=True,
@@ -222,4 +223,33 @@ tenant_keys = Table(
     Column("tenant_id", String(100), primary_key=True),
     Column("wrapped_key", LargeBinary, nullable=False),
     Column("created_at", DateTime, nullable=False),
+)
+
+# Uso dei modelli linguistici per tenant e per mese (vedi `app/core/quote_llm.py`): token letti dalla risposta del provider
+# (stimati solo se il provider non li dà), una riga per tenant, mese (`YYYY-MM`, UTC) e provider. Aggiunta dalla revisione 0005.
+llm_usage = Table(
+    "llm_usage", metadata,
+    Column("tenant_id", String(100), primary_key=True),
+    Column("month", String(7), primary_key=True),
+    Column("provider", String(100), primary_key=True),
+    Column("tokens_in", BigInteger, nullable=False, server_default=text("0")),
+    Column("tokens_out", BigInteger, nullable=False, server_default=text("0")),
+    Column("calls", Integer, nullable=False, server_default=text("0")),
+    Column("updated_at", DateTime, nullable=False),
+)
+
+# Piano di ogni tenant (vedi `app/core/quote_llm.py`): `trial` (prova gratuita sulla chiave della piattaforma, limitata in lavori
+# e token) o `own_key` (il tenant usa la propria chiave del provider: resta solo il freno mensile). Un tenant senza riga è in prova.
+# `monthly_token_limit` sostituisce per il tenant il limite della configurazione (NULL: quello della configurazione; 0: nessuno).
+# Aggiunta dalla revisione 0005.
+tenant_plans = Table(
+    "tenant_plans", metadata,
+    Column("tenant_id", String(100), primary_key=True),
+    Column("plan", String(20), nullable=False, server_default=text("'trial'")),
+    Column("trial_jobs", Integer, nullable=False, server_default=text("0")),
+    Column("trial_tokens", BigInteger, nullable=False, server_default=text("0")),
+    Column("jobs_done", Integer, nullable=False, server_default=text("0")),
+    Column("tokens_total", BigInteger, nullable=False, server_default=text("0")),
+    Column("monthly_token_limit", BigInteger),
+    Column("updated_at", DateTime, nullable=False),
 )

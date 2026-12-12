@@ -61,6 +61,7 @@ PERMESSI: dict[tuple[str, str], Ruolo] = {
     ("GET", "/effectors/{device_id}/state"): Ruolo.TIROCINANTE,
     ("GET", "/system/device-state"): Ruolo.TIROCINANTE,
     ("GET", "/llm/protection"): Ruolo.TIROCINANTE,
+    ("GET", "/llm/quota"): Ruolo.TIROCINANTE,
     ("GET", "/system/migrations"): Ruolo.TIROCINANTE,
     ("GET", "/events"): Ruolo.TIROCINANTE,
     ("GET", "/events/stats"): Ruolo.TIROCINANTE,
@@ -95,6 +96,7 @@ PERMESSI: dict[tuple[str, str], Ruolo] = {
     ("POST", "/effectors/{device_id}/fault"): Ruolo.PRIMARIO,
     ("POST", "/events/seed-conflict"): Ruolo.PRIMARIO,
     ("POST", "/llm/invoke"): Ruolo.PRIMARIO,
+    ("PUT", "/llm/quota/{tenant}"): Ruolo.PRIMARIO,   # piano e limite di un tenant
     ("DELETE", "/system/reset"): Ruolo.PRIMARIO,
 }
 

@@ -300,6 +300,40 @@ class LlmProtectionResponse(BaseModel):
     budgets: list[LlmBudgetResponse]
 
 
+class LlmQuotaResponse(BaseModel):
+    """Uso dei modelli e quota di un tenant (vedi `app/core/quote_llm.py`). Token letti dal provider; 0 nei limiti = nessun limite."""
+    tenant: str
+    plan: str
+    """`trial` (prova gratuita sulla chiave della piattaforma) o `own_key` (il tenant usa la propria chiave del provider)."""
+    month: str
+    tokens_this_month: int
+    calls_this_month: int
+    monthly_token_limit: int
+    trial_jobs_used: int
+    trial_jobs_limit: int
+    trial_tokens_used: int
+    trial_tokens_limit: int
+    jobs_done: int
+    tokens_per_job: int | None
+    """Media misurata sui lavori finiti; null finché non ce n'è uno."""
+    jobs_left_estimate: int | None
+    """Quanti lavori (per esempio fatture) restano, stimati con la media; null = nessun limite o nessuna media ancora."""
+    allowed: bool
+    """Falso: la coda non prende i lavori del tenant finché la quota non torna disponibile."""
+    reason: str | None
+    waiting_jobs: dict[str, int]
+    """Lavori in attesa per motivo (quota esaurita)."""
+
+
+class LlmQuotaUpdate(BaseModel):
+    plan: str | None = None
+    """`trial` o `own_key`."""
+    monthly_token_limit: int | None = None
+    """Limite mensile del tenant (0 = nessuno)."""
+    use_config_limit: bool = False
+    """Vero: torna al limite della configurazione (`[llm.chiave_propria] token_mese`)."""
+
+
 class LlmCircuitResetResponse(BaseModel):
     reset: int
     """Quanti interruttori sono stati chiusi."""
@@ -1162,6 +1196,48 @@ async def get_llm_protection():
 async def reset_llm_circuits(provider: str | None = None, model: str | None = None):
     """Chiude subito gli interruttori aperti (il provider è tornato) senza aspettare la pausa. Senza parametri li chiude tutti; non azzera il budget."""
     return {"reset": protezione_llm.protezione.riapri(provider, model)}
+
+
+async def _riepilogo_quota(tenant: str) -> dict:
+    from app.core.coda_lavori import CodaLavori
+    from app.core.quote_llm import QuoteLlm
+
+    r = await QuoteLlm().riepilogo(tenant)
+    return {
+        "tenant": r.tenant, "plan": r.piano, "month": r.mese, "tokens_this_month": r.token_mese, "calls_this_month": r.chiamate_mese,
+        "monthly_token_limit": r.limite_token_mese, "trial_jobs_used": r.lavori_prova, "trial_jobs_limit": r.limite_lavori_prova,
+        "trial_tokens_used": r.token_prova, "trial_tokens_limit": r.limite_token_prova, "jobs_done": r.lavori_fatti,
+        "tokens_per_job": r.token_per_lavoro, "jobs_left_estimate": r.lavori_rimasti_stimati, "allowed": r.ammesso,
+        "reason": r.motivo, "waiting_jobs": await CodaLavori().motivi_di_attesa(tenant),
+    }
+
+
+@app.get("/llm/quota", tags=["LLM"], response_model=LlmQuotaResponse)
+async def get_llm_quota(tenant: str = Query(..., description="Il tenant (azienda) di cui leggere la quota.")):
+    """Token usati dal tenant nel mese, piano (prova o chiave propria), limiti e stima dei lavori che restano."""
+    from app.core.tenant import ErroreTenant
+
+    try:
+        return await _riepilogo_quota(tenant)
+    except ErroreTenant as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.put("/llm/quota/{tenant}", tags=["LLM"], response_model=LlmQuotaResponse)
+async def put_llm_quota(tenant: str, body: LlmQuotaUpdate):
+    """Cambia il piano del tenant (per esempio a fine prova, quando inserisce la propria chiave) o il suo limite mensile."""
+    from app.core.quote_llm import QuoteLlm
+    from app.core.smistatore import attivo
+    from app.core.tenant import ErroreTenant
+
+    try:
+        await QuoteLlm().imposta_piano(tenant, body.plan, body.monthly_token_limit, azzera_limite=body.use_config_limit)
+    except (ErroreTenant, ValueError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    smistatore = attivo()
+    if smistatore is not None:
+        smistatore.sveglia()   # i lavori in attesa ripartono subito, se ora la quota lo consente
+    return await _riepilogo_quota(tenant)
 
 
 @app.get("/system/migrations", tags=["System"], response_model=MigrationStatusResponse)

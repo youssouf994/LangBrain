@@ -50,6 +50,16 @@ pause_seconds = 60
 # [llm.budget.openrouter]
 # tokens_per_day = 200000
 
+# Per-tenant model quotas (job queue, see docs/HOW_TO_CUSTOMIZE.en.md section 11): tokens as reported by the provider.
+# With enabled = 1 a new tenant starts in trial (the platform's key, `jobs` free jobs); then it uses its own key and only the
+# monthly brake tokens_per_month is left (0 = none). A tenant over quota: its jobs wait in the queue.
+# [llm.trial]
+# enabled = 1
+# jobs = 15
+# max_tokens = 500000
+# [llm.own_key]
+# tokens_per_month = 0
+
 # ---------------------------------------------------------------------------
 # Human-in-the-loop: operator timer
 # ---------------------------------------------------------------------------
