@@ -12,6 +12,7 @@ configurazione), `app/db/migrazioni.py` (come l'applicazione le esegue). Il data
 | Revisione `0002` | tabella `device_state` (stato fisico dei dispositivi, [`DISPOSITIVI_REALI.md`](DISPOSITIVI_REALI.md)). |
 | Revisione `0003` | colonna `ambito` in `hitl_scadenze` e chiave primaria (`ambito`, `thread_id`): ogni grafo vede e cancella solo le proprie scadenze del timer HITL. Le righe esistenti vanno al core (`langbrain`). |
 | Revisione `0004` | tabelle `work_queue` (coda dei lavori dei tenant) e `tenant_keys` (chiavi dei dati dei tenant, cifrate): vedi `HOW_TO_CUSTOMIZE.md`, sezione 11. |
+| Revisione `0005` | tabelle `llm_usage` (token dei modelli per tenant e mese) e `tenant_plans` (prova o chiave propria), colonna `waiting_reason` di `work_queue`: vedi `HOW_TO_CUSTOMIZE.md`, sezione 11 (quote dei modelli). |
 | Tabella `alembic_version` | la revisione in cui si trova il database. |
 
 All'avvio `Database.init_db()` porta il database all'ultima revisione, dentro il blocco di avvio (con più processi parte uno alla volta, con in

@@ -1116,3 +1116,31 @@ una chiave dei dati, salvata cifrata con la chiave principale `LANGBRAIN_CHIAVE_
 `python -c "from app.core.custode_chiavi import genera_chiave_principale as g; print(g())"`). `distruggi(tenant)` cancella
 la chiave dei dati: tutto ciò che il tenant aveva cifrato diventa illeggibile, anche nei backup. Rotazione: più chiavi
 principali separate da virgola (si cifra con la prima), poi `ricifra_chiavi()`.
+
+**Quote dei modelli per tenant** ([`app/core/quote_llm.py`](../app/core/quote_llm.py), tabelle `llm_usage` e `tenant_plans`,
+revisione 0005). L'unità è il **token letto dalla risposta del provider** (`usage`; la stima a 4 caratteri solo se il provider
+non lo dà), mai l'euro: niente tabella di prezzi da aggiornare. Il MAO registra ogni chiamata riuscita fatta dentro `con_tenant`
+(token del mese per provider); lo smistatore conta ogni lavoro finito. Due piani per tenant:
+
+- **prova** (`trial`): chiave della piattaforma per `lavori` lavori gratuiti, con un tetto di sicurezza di `token_massimi`;
+- **chiave propria** (`own_key`): il tenant paga il provider con la sua chiave; resta solo il freno `token_mese` (0 = nessuno),
+  sostituibile per il singolo tenant.
+
+Un tenant fuori quota **non viene servito dallo smistatore**: i suoi lavori restano `pending` con il motivo in `waiting_reason`
+(nessun lavoro perso), quello già partito finisce, e nessun grafo si ferma a metà. In prova non partono mai più lavori di quelli
+gratuiti rimasti. `GET /llm/quota?tenant=acme` (tirocinante) mostra uso, limiti e la stima dei lavori che restano (media dei
+token per lavoro misurata); `PUT /llm/quota/{tenant}` (primario) cambia piano (`{"plan": "own_key"}`) o limite mensile
+(`{"monthly_token_limit": 0}`, `{"use_config_limit": true}`) e risveglia lo smistatore.
+
+```toml
+[llm.prova]            # [llm.trial]
+attiva = 0             # enabled: 1 = un tenant nuovo parte in prova (SaaS); 0 = parte con la chiave propria (una sola azienda)
+lavori = 15            # jobs: lavori gratuiti della prova
+token_massimi = 500000 # max_tokens: tetto di token della prova (0 = nessuno)
+
+[llm.chiave_propria]   # [llm.own_key]
+token_mese = 0         # tokens_per_month: freno mensile di chi usa la propria chiave (0 = nessuno)
+```
+
+Il budget per provider di `[llm.budget]` resta: è il freno della piattaforma, in memoria e per processo. L'OCR o altre API
+chiamate fuori dal MAO non sono contate.

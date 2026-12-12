@@ -53,6 +53,16 @@ pausa_secondi = 60
 # [llm.budget.openrouter]
 # token_giorno = 200000
 
+# Quote dei modelli per tenant (coda dei lavori, vedi docs/HOW_TO_CUSTOMIZE.md sezione 11): token letti dal provider.
+# Con attiva = 1 un tenant nuovo parte in prova (chiave della piattaforma, `lavori` lavori gratuiti); poi usa la propria chiave
+# e resta solo il freno mensile token_mese (0 = nessuno). Un tenant fuori quota: i suoi lavori aspettano in coda.
+# [llm.prova]
+# attiva = 1
+# lavori = 15
+# token_massimi = 500000
+# [llm.chiave_propria]
+# token_mese = 0
+
 # ---------------------------------------------------------------------------
 # Human-in-the-Loop: timer di attesa dell'operatore
 # ---------------------------------------------------------------------------

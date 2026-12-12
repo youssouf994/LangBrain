@@ -1,5 +1,7 @@
 import asyncio
 import logging
+from contextvars import ContextVar
+from dataclasses import dataclass
 import os
 import time
 import httpx
@@ -12,12 +14,39 @@ from app.core import metriche
 from app.core.configurazione import get_configurazione
 from app.core.errori_llm import ErroreLLM, classifica_errore
 from app.core.protezione_llm import protezione, stima_token
+from app.core.quote_llm import registra_se_tenant
 
 # `LANGBRAIN_ENV_FILE` permette di indicare un file .env diverso da quello del progetto.
 _PERCORSO_ENV = os.getenv("LANGBRAIN_ENV_FILE") or find_dotenv()
 if _PERCORSO_ENV:
     load_dotenv(_PERCORSO_ENV)
 logger = logging.getLogger(__name__)
+
+
+@dataclass
+class _Consumo:
+    """Token dichiarati dal provider (`usage`) nelle risposte di UN tentativo, rigenerazioni comprese."""
+    token_in: int = 0
+    token_out: int = 0
+    letto: bool = False
+
+    def aggiungi(self, token_in, token_out) -> None:
+        if token_in is None and token_out is None:
+            return
+        self.token_in += int(token_in or 0)
+        self.token_out += int(token_out or 0)
+        self.letto = True
+
+
+# Il consumo del tentativo in corso: `_chiedi_modello` lo riempie, `_execute_chat` lo legge. Passa per il contesto e non per il
+# valore restituito, così chi sostituisce `_chiedi_modello` (i test) continua a restituire solo il testo.
+_consumo: ContextVar[_Consumo | None] = ContextVar("langbrain_consumo_llm", default=None)
+
+
+def _annota_uso(usage, nome_in: str, nome_out: str) -> None:
+    consumo = _consumo.get()
+    if consumo is not None and usage is not None:
+        consumo.aggiungi(getattr(usage, nome_in, None), getattr(usage, nome_out, None))
 
 # Ricarica a caldo del .env: un operatore che cambia chiave o modello dopo un errore del provider
 # può riprendere il grafo senza riavviare il server. Si applicano solo le variabili cambiate nel file,
@@ -255,6 +284,7 @@ class Mao:
                     model=modello, system=system_prompt, messages=[{"role": "user", "content": user_prompt}],
                     temperature=temperature, max_tokens=tokens,
                 )
+                _annota_uso(getattr(risposta, "usage", None), "input_tokens", "output_tokens")
                 contenuto = "".join(b.text for b in risposta.content if getattr(b, "type", None) == "text").strip()
                 troncata = risposta.stop_reason == "max_tokens"
             else:
@@ -296,6 +326,7 @@ class Mao:
             kwargs["extra_body"] = {"reasoning": {"enabled": True}}
 
         response = await client.chat.completions.create(**kwargs)
+        _annota_uso(getattr(response, "usage", None), "prompt_tokens", "completion_tokens")
         scelta = response.choices[0] if response.choices else None
         contenuto = ((scelta.message.content if scelta else None) or "").strip()
         return contenuto, scelta is not None and scelta.finish_reason == "length"
@@ -335,12 +366,21 @@ class Mao:
                     break
                 continue
             inizio = time.perf_counter()
+            consumo = _Consumo()
+            gettone = _consumo.set(consumo)
             try:
-                risposta = await self._chiedi_con_timeout(
-                    client, provider_key, m, system_prompt, user_prompt, temperature,
-                    max_tokens, enable_reasoning, rigenera_se_troncata,
-                )
-                protezione.successo(provider_key, m, token_in, stima_token(risposta))
+                try:
+                    risposta = await self._chiedi_con_timeout(
+                        client, provider_key, m, system_prompt, user_prompt, temperature,
+                        max_tokens, enable_reasoning, rigenera_se_troncata,
+                    )
+                finally:
+                    _consumo.reset(gettone)
+                # Token veri dal provider; senza `usage` la stima (4 caratteri = 1 token).
+                usati_in, usati_out = ((consumo.token_in, consumo.token_out) if consumo.letto
+                                       else (token_in, stima_token(risposta)))
+                protezione.successo(provider_key, m, usati_in, usati_out)
+                await registra_se_tenant(provider_key, usati_in, usati_out)
                 self._misura_chiamata(provider_key, m, "ok", inizio)
                 return risposta
             except asyncio.CancelledError:

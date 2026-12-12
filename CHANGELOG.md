@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+### Per-tenant model quotas in tokens: free trial, then the tenant's own key (2026-12-12)
+
+- **Real tokens.** The MAO reads `usage` from the provider's answer (OpenAI-compatible `prompt_tokens`/`completion_tokens`,
+  Anthropic `input_tokens`/`output_tokens`), regenerations of a truncated answer included; the 4-characters estimate is only the
+  fallback. The per-provider budget `[llm.budget]` now counts these real tokens too.
+- **Usage per tenant and month** (`app/core/quote_llm.py`, table `llm_usage`, migration 0005): written after every successful
+  call made inside `con_tenant`; nothing is written without a tenant.
+- **Plans** (table `tenant_plans`): `trial` (`[llm.prova]` / `[llm.trial]`: `jobs` free jobs on the platform's key, `max_tokens`
+  cap) or `own_key` (`[llm.chiave_propria] token_mese` / `[llm.own_key] tokens_per_month`, overridable per tenant). With
+  `[llm.prova] attiva = 0` (default) a new tenant starts with its own key and no limit: single-company installs are unchanged.
+- **The dispatcher skips a tenant over quota**: its jobs stay `pending` with the reason in the new `work_queue.waiting_reason`
+  column; a running job finishes; in trial no more jobs start than the free ones left. A finished job counts for the quota.
+- **API**: `GET /llm/quota?tenant=` (tirocinante), `PUT /llm/quota/{tenant}` (primario).
+
 ### Several tenants on one engine: queue, dispatcher, per-tenant keys (2026-12-11)
 
 - **Tenant context** (`app/core/tenant.py`). `con_tenant(...)` puts the tenant in a `ContextVar`; every connection the archive

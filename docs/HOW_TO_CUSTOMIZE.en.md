@@ -1309,3 +1309,31 @@ data key, stored encrypted with the master key `LANGBRAIN_CHIAVE_PRINCIPALE` (or
 database; generate one with `python -c "from app.core.custode_chiavi import genera_chiave_principale as g; print(g())"`).
 `distruggi(tenant)` deletes the data key: everything the tenant had encrypted becomes unreadable, backups included. Rotation:
 several master keys separated by commas (the first encrypts), then `ricifra_chiavi()`.
+
+**Per-tenant model quotas** ([`app/core/quote_llm.py`](../app/core/quote_llm.py), tables `llm_usage` and `tenant_plans`,
+migration 0005). The unit is the **token reported by the provider** (`usage`; the 4-characters estimate only when the provider
+gives none), never the euro: no price table to keep up to date. The MAO records every successful call made inside `con_tenant`
+(tokens of the month per provider); the dispatcher counts every finished job. Two plans per tenant:
+
+- **trial**: the platform's key for `jobs` free jobs, with a safety cap of `max_tokens`;
+- **own_key**: the tenant pays the provider with its own key; only the `tokens_per_month` brake is left (0 = none), which can
+  be overridden for a single tenant.
+
+A tenant over quota **is not served by the dispatcher**: its jobs stay `pending` with the reason in `waiting_reason` (no job is
+lost), a job already running finishes, and no graph stops halfway. In trial, no more jobs start than the free ones left.
+`GET /llm/quota?tenant=acme` (tirocinante) shows usage, limits and the estimate of the jobs left (measured average tokens per
+job); `PUT /llm/quota/{tenant}` (primario) changes the plan (`{"plan": "own_key"}`) or the monthly limit
+(`{"monthly_token_limit": 0}`, `{"use_config_limit": true}`) and wakes the dispatcher.
+
+```toml
+[llm.trial]            # [llm.prova]
+enabled = 0            # attiva: 1 = a new tenant starts in trial (SaaS); 0 = it starts with its own key (a single company)
+jobs = 15              # lavori: free jobs of the trial
+max_tokens = 500000    # token_massimi: token cap of the trial (0 = none)
+
+[llm.own_key]          # [llm.chiave_propria]
+tokens_per_month = 0   # token_mese: monthly brake for tenants using their own key (0 = none)
+```
+
+The per-provider budget of `[llm.budget]` stays: it is the platform's brake, in memory and per process. OCR or other APIs
+called outside the MAO are not counted.
