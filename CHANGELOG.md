@@ -2,6 +2,28 @@
 
 ## Unreleased
 
+### Company sign-in (OIDC) and self-service sign-up (2026-12-12)
+
+- **Sign-in for the people of the tenants** (`app/core/accesso.py`, `docs/ACCESSO.md`). Authorization Code + PKCE against an
+  OIDC provider (ZITADEL: the variables of the provisioning kit, `ZITADEL_ISSUER`/`_CLIENT_ID`/`_CLIENT_SECRET`, or
+  `LANGBRAIN_OIDC_*`). Login state and session live in encrypted cookies (Fernet, `LANGBRAIN_SESSION_SECRET`, required: the
+  server does not start without it), so several processes work; absolute expiry `LANGBRAIN_SESSION_HOURS` (8). No new
+  dependency (`httpx`, `cryptography`).
+- **Tenant from the token**: the user's organisation (`urn:zitadel:iam:user:resourceowner:id`) is the tenant; every request with
+  a session runs inside `con_tenant(...)` with the actor `user:<email>`. Roles count only in the user's own organisation:
+  `admin`/`user`/`viewer` → primario/medico_di_guardia/tirocinante.
+- **Company routes only**: a signed-in person can call only `accesso.ROTTE_AZIENDA` (core: `GET /llm/quota`, always of their own
+  company, and `GET /agents/hierarchy`) plus what nodes declare in the new `Estensione.rotte_azienda`; everything else stays with
+  the installation's API keys, even for a company admin. Same-origin check on state-changing requests. A company page opened
+  without a session redirects to the login. `X-API-Key` always wins over the session.
+- **Routes** (plain Starlette, outside the key dependency): `GET /auth/login`, `/auth/callback`, `/auth/logout`, `/auth/me`;
+  404 while the login is off. The page bar shows «Sign in» / «Sign out · <company>».
+- **Self-service sign-up** (`app/core/registrazione.py`, page `/signup`, `POST /auth/signup`, `LANGBRAIN_SIGNUP=1` with
+  `ZITADEL_SERVICE_TOKEN` and `ZITADEL_PROJECT_ID`): organisation, project grant, user without password, `admin` role,
+  ORG_OWNER, invitation email (the link confirms the address). A failed step deletes the new organisation. Honeypot field,
+  per-IP and per-day limits.
+- `GET /llm/quota`: `tenant` is now optional in the schema (still required with an API key, 422 without it).
+
 ### Per-tenant model quotas in tokens: free trial, then the tenant's own key (2026-12-12)
 
 - **Real tokens.** The MAO reads `usage` from the provider's answer (OpenAI-compatible `prompt_tokens`/`completion_tokens`,
