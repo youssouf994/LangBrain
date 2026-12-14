@@ -52,9 +52,17 @@ _SCRIPT_TEMA = (
     'try{if(m==="auto")localStorage.removeItem("langbrain_theme");else localStorage.setItem("langbrain_theme",m)}catch(e){}show(m)})})();</script>')
 
 
-def navigazione(corrente: str, dizionario: dict[str, str]) -> str:
-    """La barra comune: i link alle pagine (quella aperta evidenziata) e il pulsante del tema."""
+def voci_visibili(azienda: bool = False) -> list[VoceNav]:
+    """Le voci della barra in ordine; a una persona di un'azienda solo le pagine che può aprire (`accesso.ROTTE_AZIENDA`)."""
+    from app.core import accesso
+
     voci = sorted((*voci_nav(), *_PAGINE_NAV), key=lambda v: v.ordine)
+    return [v for v in voci if accesso.rotta_aziendale("GET", v.href)] if azienda else voci
+
+
+def navigazione(corrente: str, dizionario: dict[str, str], azienda: bool = False) -> str:
+    """La barra comune: i link alle pagine (quella aperta evidenziata) e il pulsante del tema."""
+    voci = voci_visibili(azienda)
     link = "".join(
         f'<a href="{v.href}"{" aria-current=\"page\"" if v.pagina == corrente else ""}>{html.escape(dizionario.get(v.chiave, v.chiave))}</a>'
         for v in voci)
@@ -122,10 +130,15 @@ def lingua_richiesta(request: Request) -> str:
     return _da_accept_language(request.headers.get("accept-language", "")) or lingua()
 
 
-def componi(sorgente: str, lingua_pagina: str, sezione: str, vista: str | None = None) -> str:
-    """`vista`: la scheda delle impostazioni che la pagina mostra (`data-view` su <html>; vuota = quella del core)."""
+def componi(sorgente: str, lingua_pagina: str, sezione: str, vista: str | None = None, azienda: bool = False) -> str:
+    """
+    `vista`: la scheda delle impostazioni che la pagina mostra (`data-view` su <html>; vuota = quella del core).
+    `azienda`: la apre una persona di un'azienda (login OIDC): la barra mostra solo le sue pagine e <html> ha
+    `data-account="company"`, così gli script della pagina scelgono le API dell'azienda.
+    """
     dizionario = testi(lingua_pagina, sezione)
     attributo_vista = f' data-view="{html.escape(vista, quote=True)}"' if vista else ""
+    attributo_vista += ' data-account="company"' if azienda else ""
     pagina = _ATTRIBUTO_LINGUA.sub(f'<html lang="{lingua_pagina}"{attributo_vista}>', sorgente, count=1)
     pagina = SEGNAPOSTO.sub(lambda m: html.escape(dizionario.get(m.group(1), m.group(1))), pagina)
     if "/*COMMON_CSS*/" in pagina:
@@ -133,7 +146,7 @@ def componi(sorgente: str, lingua_pagina: str, sezione: str, vista: str | None =
     if "/*SETTINGS_FORM_JS*/" in pagina:
         pagina = pagina.replace("/*SETTINGS_FORM_JS*/", JS_IMPOSTAZIONI.read_text(encoding="utf-8"), 1)
     pagina = pagina.replace("<!--THEME_INIT-->", _INIZIO_TEMA, 1)
-    pagina = _NAV.sub(lambda m: navigazione(m.group(1), dizionario), pagina)
+    pagina = _NAV.sub(lambda m: navigazione(m.group(1), dizionario, azienda), pagina)
     # `<` codificato: nessun testo può chiudere il blocco <script> che contiene il dizionario.
     dati = json.dumps({"lang": lingua_pagina, "t": dizionario}, ensure_ascii=False).replace("<", "\\u003c")
     return pagina.replace(_SEGNAPOSTO_SCRIPT, dati, 1)
@@ -141,7 +154,8 @@ def componi(sorgente: str, lingua_pagina: str, sezione: str, vista: str | None =
 
 def risposta_pagina(percorso: Path, sezione: str, request: Request, intestazioni: dict[str, str], vista: str | None = None) -> HTMLResponse:
     lingua_pagina = lingua_richiesta(request)
-    risposta = HTMLResponse(componi(percorso.read_text(encoding="utf-8"), lingua_pagina, sezione, vista),
+    azienda = request.scope.get("state", {}).get("sessione") is not None   # messa da accesso.MiddlewareAccesso
+    risposta = HTMLResponse(componi(percorso.read_text(encoding="utf-8"), lingua_pagina, sezione, vista, azienda),
                             headers={**intestazioni, "Content-Language": lingua_pagina, "Vary": "Accept-Language, Cookie"})
     if request.query_params.get("lang") in LINGUE:
         risposta.set_cookie(COOKIE_LINGUA, lingua_pagina, max_age=365 * 24 * 3600, samesite="lax", httponly=True)

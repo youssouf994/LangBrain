@@ -191,6 +191,48 @@ class LoginTest(BaseAccesso):
         self.entra()
         self.assertNotEqual(self.client.get("/demo", headers={"Accept": "text/html"}, follow_redirects=False).status_code, 303)
 
+    async def test_pagine_dell_installazione_nascoste_all_azienda(self):
+        for percorso in ("/config", "/docs", "/openapi.json", "/demo"):
+            self.assertNotEqual(self.client.get(percorso).status_code, 404, percorso)   # senza sessione restano come prima
+        self.entra()
+        for percorso in ("/config", "/docs", "/redoc", "/openapi.json", "/demo"):
+            self.assertEqual(self.client.get(percorso, headers={"Accept": "text/html"}).status_code, 404, percorso)
+        # con la chiave dell'installazione la sessione non conta
+        self.assertEqual(self.client.get("/openapi.json", headers={"X-API-Key": CHIAVE_TIROCINANTE}).status_code, 200)
+        # una pagina che un nodo dichiara dell'azienda resta aperta
+        accesso.ROTTE_AZIENDA.add(("GET", "/demo"))
+        self.addCleanup(accesso.ROTTE_AZIENDA.discard, ("GET", "/demo"))
+        self.assertNotEqual(self.client.get("/demo", headers={"Accept": "text/html"}).status_code, 404)
+
+    async def test_la_radice_porta_alla_prima_pagina_dell_azienda(self):
+        from app.core.estensioni import VoceNav
+
+        self.entra()
+        self.assertEqual(self.client.get("/", headers={"Accept": "text/html"}, follow_redirects=False).status_code, 200)  # nessuna pagina
+        voci = (VoceNav("casa", "/casa", "casa", 20), VoceNav("prima", "/prima", "prima", 10))
+        accesso.ROTTE_AZIENDA.update({("GET", "/casa"), ("GET", "/prima")})
+        self.addCleanup(accesso.ROTTE_AZIENDA.difference_update, {("GET", "/casa"), ("GET", "/prima")})
+        with patch("app.core.pagine_web.voci_nav", return_value=voci):
+            risposta = self.client.get("/", headers={"Accept": "text/html"}, follow_redirects=False)
+            self.assertEqual((risposta.status_code, risposta.headers.get("location")), (303, "/prima"))
+            self.assertEqual(self.client.get("/", follow_redirects=False).status_code, 200)   # un client JSON resta sulla radice
+
+    async def test_barra_dell_azienda_e_attributo_della_pagina(self):
+        from app.core.estensioni import VoceNav
+        from app.core.pagine_web import componi
+
+        voci = (VoceNav("fatture", "/fatture", "fatture", 10),)
+        accesso.ROTTE_AZIENDA.add(("GET", "/fatture"))
+        self.addCleanup(accesso.ROTTE_AZIENDA.discard, ("GET", "/fatture"))
+        with patch("app.core.pagine_web.voci_nav", return_value=voci):
+            installazione = componi('<html lang="en"><!--NAV:x--></html>', "it", "access")
+            azienda = componi('<html lang="en"><!--NAV:x--></html>', "it", "access", azienda=True)
+        self.assertIn('href="/config"', installazione)
+        self.assertNotIn("data-account", installazione)
+        self.assertNotIn('href="/config"', azienda)
+        self.assertIn('href="/fatture"', azienda)
+        self.assertIn('<html lang="it" data-account="company">', azienda)
+
     async def test_barra_delle_pagine(self):
         from app.core.pagine_web import componi
         pagina = componi("<html lang=\"en\"><body><!--NAV:x--></body></html>", "it", "access")
