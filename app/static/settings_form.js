@@ -17,7 +17,10 @@ const VIEW = document.documentElement.dataset.view || "config";  // which files 
 const HOOKS = window.SETTINGS_HOOKS || {};  // a page of a node can react to loading and saving: { loaded(data), saved() }
 const ENDPOINTS = { fields: "/config/api/fields", save: "/config/api/save", restore: "/config/api/restore", ...(HOOKS.endpoints || {}) };
 const COMPANY = document.documentElement.dataset.account === "company";
-if (COMPANY) { $("key").closest("label").hidden = true; $("use-key").hidden = true; }
+if (COMPANY) {  // restore = the company drops its own values (the install's apply again), not a .bak file
+  $("key").closest("label").hidden = true; $("use-key").hidden = true;
+  $("restore").textContent = t("restore_company");
+}
 let TABS = [];
 const LOCALE = I18N.lang === "it" ? "it-IT" : "en-GB";
 const S = { key: "", data: null, edits: {}, errors: {}, tab: "" };
@@ -236,12 +239,12 @@ async function save() {
   }
 }
 async function restore() {
-  if (!confirm(t("confirm_restore"))) return;
+  if (!confirm(t(COMPANY ? "confirm_restore_company" : "confirm_restore"))) return;
   try {
     const r = await api(ENDPOINTS.restore, "POST", {});
     S.edits = {}; S.errors = {};
     await load();
-    notice(t("restored", { files: r.restored.join(", ") }), true);
+    notice(COMPANY ? t("restored_company") : t("restored", { files: r.restored.join(", ") }), true);
   } catch (e) {
     notice(e.status === 404 ? t("nothing_to_restore") : e.message);
   }
