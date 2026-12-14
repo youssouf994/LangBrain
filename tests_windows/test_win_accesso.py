@@ -208,7 +208,8 @@ class LoginTest(BaseAccesso):
         from app.core.estensioni import VoceNav
 
         self.entra()
-        self.assertEqual(self.client.get("/", headers={"Accept": "text/html"}, follow_redirects=False).status_code, 200)  # nessuna pagina
+        with patch("app.core.pagine_web.voci_nav", return_value=()):   # nessuna pagina dell'azienda: resta la radice
+            self.assertEqual(self.client.get("/", headers={"Accept": "text/html"}, follow_redirects=False).status_code, 200)
         voci = (VoceNav("casa", "/casa", "casa", 20), VoceNav("prima", "/prima", "prima", 10))
         accesso.ROTTE_AZIENDA.update({("GET", "/casa"), ("GET", "/prima")})
         self.addCleanup(accesso.ROTTE_AZIENDA.difference_update, {("GET", "/casa"), ("GET", "/prima")})
