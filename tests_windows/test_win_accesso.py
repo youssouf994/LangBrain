@@ -235,6 +235,29 @@ class LoginTest(BaseAccesso):
         self.assertNotIn('href="/azienda"', installazione)
         self.assertIn('<html lang="it" data-account="company">', azienda)
 
+    async def test_agganci_dopo_il_login_nel_tenant_della_persona(self):
+        import asyncio
+
+        from app.api import accesso_routes
+        from app.core.estensioni import Estensione
+
+        visti = []
+
+        async def buono(sessione):
+            visti.append((sessione.email, tenant_corrente(), attore_corrente()))
+
+        async def rotto(_sessione):
+            raise RuntimeError("guasto")
+
+        finta = Estensione(nome="finta", al_login=(rotto, buono))
+        with patch("app.core.estensioni.estensioni", return_value=[finta]):
+            sessione = accesso.Sessione(sub="u", tenant=AZIENDA, email="anna@acme.test", ruoli=("admin",))
+            with self.assertLogs("app.api.accesso_routes", "ERROR"):
+                accesso_routes.dopo_il_login(sessione)
+                await asyncio.gather(*accesso_routes.agganci_in_corso)
+        self.assertEqual(visti, [("anna@acme.test", AZIENDA, sessione.attore)])
+        self.assertIsNone(tenant_corrente())
+
     async def test_barra_delle_pagine(self):
         from app.core.pagine_web import componi
         pagina = componi("<html lang=\"en\"><body><!--NAV:x--></body></html>", "it", "access")

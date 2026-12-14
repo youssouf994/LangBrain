@@ -44,6 +44,7 @@ _ALIAS_SCADENZA = {"nessuna": SCADENZA_UMANO}
 TIMER_HITL_PREDEFINITO_SECONDI = 300
 PROVA_LAVORI_PREDEFINITI = 15            # `[llm.prova] lavori`: tra le 10 e le 20 fatture gratuite decise per la prova SaaS
 PROVA_TOKEN_MASSIMI_PREDEFINITI = 500_000   # `[llm.prova] token_massimi`: freno contro una prova consumata da documenti enormi
+PROVA_GIORNI_PREDEFINITI = 20           # `[llm.prova] giorni`: durata della prova dall'inizio (0 = nessuna scadenza)
 
 # Dove si applica l'HITL: sui nodi del grafo (wrapper), sulle escalation valutate dal Brain, oppure su entrambi.
 HITL_LIVELLO_NODI = "nodi"
@@ -136,10 +137,12 @@ class Configurazione:
     llm_budget: dict[str, dict[str, int]] = field(default_factory=dict)   # `[llm.budget]`: "*" e per provider; 0 = nessun limite
     # Quote dei tenant (app/core/quote_llm.py). `[llm.prova] attiva`: un tenant nuovo parte in prova (SaaS) invece che con la propria
     # chiave (installazione per una sola azienda); `lavori`: lavori gratuiti sulla chiave della piattaforma; `token_massimi`: tetto
-    # di token della prova (0 = nessun tetto); `[llm.chiave_propria] token_mese`: freno mensile di chi usa la propria chiave (0 = nessuno).
+    # di token della prova (0 = nessun tetto); `giorni`: durata della prova (0 = nessuna scadenza); `[llm.chiave_propria] token_mese`:
+    # freno mensile di chi usa la propria chiave (0 = nessuno).
     llm_prova_attiva: bool = False
     llm_prova_lavori: int = PROVA_LAVORI_PREDEFINITI
     llm_prova_token_massimi: int = PROVA_TOKEN_MASSIMI_PREDEFINITI
+    llm_prova_giorni: int = PROVA_GIORNI_PREDEFINITI
     llm_chiave_propria_token_mese: int = 0
     stato_fisico_persistenza: bool = True          # `[stato_fisico] persistenza`
     stato_fisico_intervallo_secondi: float = 300.0   # `[stato_fisico] intervallo_secondi`: 0 = solo all'avvio
@@ -319,12 +322,13 @@ def _protezione_llm_da_dati(llm: dict[str, Any]) -> tuple[int, float, dict[str, 
     return soglia, pausa, timeout, budget
 
 
-def _quote_llm_da_dati(llm: dict[str, Any]) -> tuple[bool, int, int, int]:
-    """`[llm.prova]` (attiva, lavori, token_massimi) e `[llm.chiave_propria]` (token_mese): vedi `app/core/quote_llm.py`."""
+def _quote_llm_da_dati(llm: dict[str, Any]) -> tuple[bool, int, int, int, int]:
+    """`[llm.prova]` (attiva, lavori, token_massimi, giorni) e `[llm.chiave_propria]` (token_mese): vedi `app/core/quote_llm.py`."""
     prova = llm.get("prova", {})
     attiva = _interruttore("llm.prova", "attiva", prova.get("attiva", 0)) if isinstance(prova, dict) else False
     valori = []
-    for sezione, voci in (("prova", {"attiva": None, "lavori": PROVA_LAVORI_PREDEFINITI, "token_massimi": PROVA_TOKEN_MASSIMI_PREDEFINITI}),
+    for sezione, voci in (("prova", {"attiva": None, "lavori": PROVA_LAVORI_PREDEFINITI, "token_massimi": PROVA_TOKEN_MASSIMI_PREDEFINITI,
+                                    "giorni": PROVA_GIORNI_PREDEFINITI}),
                           ("chiave_propria", {"token_mese": 0})):
         dati = llm.get(sezione, {})
         dove = f"[llm.{sezione}]"
@@ -335,7 +339,7 @@ def _quote_llm_da_dati(llm: dict[str, Any]) -> tuple[bool, int, int, int]:
             raise ErroreConfigurazione(f"{dove} voci sconosciute: {', '.join(sorted(ignote))} (ammesse: {', '.join(voci)}).")
         valori += [int(_numero(dove, nome, dati.get(nome, predefinito), intero=True, consenti_zero=True))
                    for nome, predefinito in voci.items() if predefinito is not None]
-    return attiva, valori[0], valori[1], valori[2]
+    return attiva, valori[0], valori[1], valori[3], valori[2]
 
 
 def _interruttore(sezione: str, nome: str, valore: Any) -> bool:
@@ -374,7 +378,7 @@ _CHIAVI_DISPOSITIVO_EN = {"values": "valori", "range": "intervallo", "unit": "un
                           "error_threshold": "soglia_errori", "pause_seconds": "pausa_secondi"}
 _CHIAVI_PROTEZIONE_EN = {"error_threshold": "soglia_errori", "pause_seconds": "pausa_secondi"}
 _CHIAVI_BUDGET_EN = {"requests_per_hour": "richieste_ora", "tokens_per_day": "token_giorno"}
-_CHIAVI_PROVA_EN = {"enabled": "attiva", "jobs": "lavori", "max_tokens": "token_massimi"}
+_CHIAVI_PROVA_EN = {"enabled": "attiva", "jobs": "lavori", "max_tokens": "token_massimi", "days": "giorni"}
 _CHIAVI_CHIAVE_PROPRIA_EN = {"tokens_per_month": "token_mese"}
 _CHIAVI_ATTORE_EN = {"level": "livello", "priority": "priorita", "description": "descrizione"}
 _VALORI_EN = {
@@ -532,7 +536,7 @@ def costruisci_configurazione(dati: dict[str, Any]) -> Configurazione:
         raise ErroreConfigurazione("[coda] 'tentativi' deve essere un numero intero da 1 a 20.")
 
     soglia_llm, pausa_llm, timeout_llm, budget_llm = _protezione_llm_da_dati(llm)
-    prova_attiva, prova_lavori, prova_token, chiave_propria_token = _quote_llm_da_dati(llm)
+    prova_attiva, prova_lavori, prova_token, chiave_propria_token, prova_giorni = _quote_llm_da_dati(llm)
     stato_fisico = _sezione(dati, "stato_fisico")
     intervallo_stato = stato_fisico.get("intervallo_secondi", 300)
     if not isinstance(intervallo_stato, (int, float)) or isinstance(intervallo_stato, bool) or intervallo_stato < 0:
@@ -546,6 +550,7 @@ def costruisci_configurazione(dati: dict[str, Any]) -> Configurazione:
         llm_prova_attiva=prova_attiva,
         llm_prova_lavori=prova_lavori,
         llm_prova_token_massimi=prova_token,
+        llm_prova_giorni=prova_giorni,
         llm_chiave_propria_token_mese=chiave_propria_token,
         stato_fisico_persistenza=_interruttore("stato_fisico", "persistenza", stato_fisico.get("persistenza", 1)),
         stato_fisico_intervallo_secondi=float(intervallo_stato),

@@ -1122,7 +1122,9 @@ revisione 0005). L'unità è il **token letto dalla risposta del provider** (`us
 non lo dà), mai l'euro: niente tabella di prezzi da aggiornare. Il MAO registra ogni chiamata riuscita fatta dentro `con_tenant`
 (token del mese per provider); lo smistatore conta ogni lavoro finito. Due piani per tenant:
 
-- **prova** (`trial`): chiave della piattaforma per `lavori` lavori gratuiti, con un tetto di sicurezza di `token_massimi`;
+- **prova** (`trial`): chiave della piattaforma per `lavori` lavori gratuiti, con un tetto di sicurezza di `token_massimi`, per al
+  massimo `giorni` giorni dal primo login dell'azienda (o dal primo uso). Finita la prova l'azienda entra e vede i suoi dati, ma i
+  nuovi lavori aspettano in coda con il motivo;
 - **chiave propria** (`own_key`): il tenant paga il provider con la sua chiave; resta solo il freno `token_mese` (0 = nessuno),
   sostituibile per il singolo tenant.
 
@@ -1137,6 +1139,7 @@ token per lavoro misurata); `PUT /llm/quota/{tenant}` (primario) cambia piano (`
 attiva = 0             # enabled: 1 = un tenant nuovo parte in prova (SaaS); 0 = parte con la chiave propria (una sola azienda)
 lavori = 15            # jobs: lavori gratuiti della prova
 token_massimi = 500000 # max_tokens: tetto di token della prova (0 = nessuno)
+giorni = 20            # days: durata della prova (0 = nessuna scadenza)
 
 [llm.chiave_propria]   # [llm.own_key]
 token_mese = 0         # tokens_per_month: freno mensile di chi usa la propria chiave (0 = nessuno)

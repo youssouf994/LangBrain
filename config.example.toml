@@ -57,6 +57,7 @@ pause_seconds = 60
 # enabled = 1
 # jobs = 15
 # max_tokens = 500000
+# days = 20            # length of the trial from the first sign-in (0 = no expiry)
 # [llm.own_key]
 # tokens_per_month = 0
 

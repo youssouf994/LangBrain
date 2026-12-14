@@ -61,6 +61,9 @@ class Estensione:
     sorgenti: tuple[SorgenteImpostazioni, ...] = ()
     campi: tuple[Any, ...] = ()                                                          # settings_editor.Field
     rotte_azienda: frozenset[tuple[str, str]] = frozenset()                              # (metodo, percorso) aperti alle aziende (login)
+    # Funzioni async chiamate in background dopo ogni login di una persona di un'azienda, con la sessione, dentro il suo
+    # tenant (es. preparare i dati d'esempio di un'azienda nuova). Un errore va nel log e non tocca il login.
+    al_login: tuple[Callable[[Any], Awaitable[None]], ...] = ()
 
 
 _caricate: list[Estensione] | None = None

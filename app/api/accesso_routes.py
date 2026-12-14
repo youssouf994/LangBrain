@@ -12,6 +12,7 @@ spento rispondono 404 (tranne `/auth/me`, che dice solo che il login non c'è).
   POST /auth/signup               crea azienda, utente e invito (JSON: company, first_name, last_name, email, accept)
 """
 
+import asyncio
 import html
 import json
 import logging
@@ -27,6 +28,36 @@ logger = logging.getLogger(__name__)
 
 _PAGINA_REGISTRAZIONE = Path(__file__).resolve().parent.parent / "static" / "registrazione.html"
 _SENZA_CACHE = {"Cache-Control": "no-store"}
+
+# I lavori lanciati dopo i login (`Estensione.al_login`): tenuti qui perché il garbage collector non li fermi a metà.
+agganci_in_corso: set[asyncio.Task] = set()
+
+
+async def _inizia_prova(sessione: accesso.Sessione) -> None:
+    """Il primo login di un'azienda fa partire i giorni della prova (`[llm.prova] giorni`, app/core/quote_llm.py)."""
+    from app.core.quote_llm import QuoteLlm
+
+    await QuoteLlm().inizia_prova(sessione.tenant)
+
+
+def dopo_il_login(sessione: accesso.Sessione) -> None:
+    """Lancia in background l'inizio della prova e gli agganci `al_login` delle estensioni, nel tenant e con l'attore della persona."""
+    from app.core.contesto import contesto
+    from app.core.estensioni import estensioni
+    from app.core.tenant import con_tenant
+
+    agganci = [("core", _inizia_prova)] + [(e.nome, f) for e in estensioni() for f in e.al_login]
+    for nome_estensione, aggancio in agganci:
+        async def esegui(funzione=aggancio, nome=nome_estensione):
+            try:
+                with con_tenant(sessione.tenant), contesto(attore=sessione.attore):
+                    await funzione(sessione)
+            except Exception:
+                logger.exception("Aggancio al login di %s non riuscito (azienda %s).", nome, sessione.tenant)
+
+        lavoro = asyncio.create_task(esegui())
+        agganci_in_corso.add(lavoro)
+        lavoro.add_done_callback(agganci_in_corso.discard)
 
 
 def _base(request: Request) -> str:
@@ -75,6 +106,7 @@ async def callback(request: Request) -> Response:
         risposta.delete_cookie(accesso.COOKIE_LOGIN, path="/auth")
         return risposta
     logger.info("Login: %s nell'azienda %s (ruoli %s).", sessione.attore, sessione.tenant, ",".join(sessione.ruoli))
+    dopo_il_login(sessione)
     risposta = RedirectResponse(accesso.pagina_sicura(pagina), status_code=303, headers=_SENZA_CACHE)
     risposta.delete_cookie(accesso.COOKIE_LOGIN, path="/auth")
     # Sessione nuova a ogni login (mai quella di prima); niente access token nel cookie, solo i dati che servono all'app.

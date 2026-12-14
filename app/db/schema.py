@@ -252,4 +252,7 @@ tenant_plans = Table(
     Column("tokens_total", BigInteger, nullable=False, server_default=text("0")),
     Column("monthly_token_limit", BigInteger),
     Column("updated_at", DateTime, nullable=False),
+    # Quando è cominciata la prova (prima riga del tenant, o la registrazione): con `[llm.prova] giorni` la prova scade.
+    # NULL (righe di prima della revisione 0006): nessuna scadenza in giorni. Aggiunta dalla revisione 0006.
+    Column("trial_started_at", DateTime),
 )

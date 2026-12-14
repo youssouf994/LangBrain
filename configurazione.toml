@@ -60,6 +60,7 @@ pausa_secondi = 60
 # attiva = 1
 # lavori = 15
 # token_massimi = 500000
+# giorni = 20          # durata della prova dal primo login (0 = nessuna scadenza)
 # [llm.chiave_propria]
 # token_mese = 0
 
