@@ -57,7 +57,8 @@ def voci_visibili(azienda: bool = False) -> list[VoceNav]:
     from app.core import accesso
 
     voci = sorted((*voci_nav(), *_PAGINE_NAV), key=lambda v: v.ordine)
-    return [v for v in voci if accesso.rotta_aziendale("GET", v.href)] if azienda else voci
+    return ([v for v in voci if accesso.rotta_aziendale("GET", v.href)] if azienda
+            else [v for v in voci if not v.solo_azienda])
 
 
 def navigazione(corrente: str, dizionario: dict[str, str], azienda: bool = False) -> str:

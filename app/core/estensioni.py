@@ -31,6 +31,7 @@ class VoceNav:
     href: str
     chiave: str        # chiave del testo (sezione `common` dei file di testi)
     ordine: int = 50   # il core usa 100 per le impostazioni: sotto 100 viene prima
+    solo_azienda: bool = False   # solo per chi entra con il login di un'azienda (es. le impostazioni dell'azienda)
 
 
 @dataclass(frozen=True)

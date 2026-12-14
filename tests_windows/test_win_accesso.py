@@ -221,9 +221,9 @@ class LoginTest(BaseAccesso):
         from app.core.estensioni import VoceNav
         from app.core.pagine_web import componi
 
-        voci = (VoceNav("fatture", "/fatture", "fatture", 10),)
-        accesso.ROTTE_AZIENDA.add(("GET", "/fatture"))
-        self.addCleanup(accesso.ROTTE_AZIENDA.discard, ("GET", "/fatture"))
+        voci = (VoceNav("fatture", "/fatture", "fatture", 10), VoceNav("azienda", "/azienda", "azienda", 20, solo_azienda=True))
+        accesso.ROTTE_AZIENDA.update({("GET", "/fatture"), ("GET", "/azienda")})
+        self.addCleanup(accesso.ROTTE_AZIENDA.difference_update, {("GET", "/fatture"), ("GET", "/azienda")})
         with patch("app.core.pagine_web.voci_nav", return_value=voci):
             installazione = componi('<html lang="en"><!--NAV:x--></html>', "it", "access")
             azienda = componi('<html lang="en"><!--NAV:x--></html>', "it", "access", azienda=True)
@@ -231,6 +231,8 @@ class LoginTest(BaseAccesso):
         self.assertNotIn("data-account", installazione)
         self.assertNotIn('href="/config"', azienda)
         self.assertIn('href="/fatture"', azienda)
+        self.assertIn('href="/azienda"', azienda)
+        self.assertNotIn('href="/azienda"', installazione)
         self.assertIn('<html lang="it" data-account="company">', azienda)
 
     async def test_barra_delle_pagine(self):
