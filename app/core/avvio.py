@@ -3,7 +3,8 @@ Controlli all'avvio: se la configurazione è incompleta il processo si ferma sub
 partire e fallire alla prima richiesta (o, peggio, di partire con l'API aperta a chiunque).
 
   - database: serve `LANGBRAIN_DB_URL` con un URL Postgres (vedi `app/core/archivio.py`; SQLite non è più supportato);
-  - chiave API: con `LANGBRAIN_REQUIRE_API_KEY=1` serve almeno una chiave configurata (vedi `app/core/ruoli.py`).
+  - chiave API: con `LANGBRAIN_REQUIRE_API_KEY=1` serve almeno una chiave configurata (vedi `app/core/ruoli.py`);
+  - login delle aziende: se è configurato serve `LANGBRAIN_SESSION_SECRET` (vedi `app/core/accesso.py`).
 """
 
 import os
@@ -30,6 +31,10 @@ def verifica_avvio() -> None:
         archivio.verifica_configurazione()
     except archivio.ErroreConfigurazioneDb as errore:
         raise ErroreAvvio(str(errore)) from errore
+    from app.core import accesso
+    problemi = accesso.problemi_configurazione()
+    if problemi:
+        raise ErroreAvvio(" ".join(problemi))
     if chiave_richiesta() and not autenticazione_attiva():
         raise ErroreAvvio(
             f"{VARIABILE_CHIAVE_RICHIESTA}=1 ma nessuna chiave API è configurata: imposta API_KEY (o API_KEY_PRIMARIO, "

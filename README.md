@@ -264,6 +264,7 @@ LangBrain/
     ├── PROJECT_STATUS.md / .en.md  # Stato del progetto, limiti noti e roadmap
     ├── DISPOSITIVI_REALI.md        # Collegare un dispositivo vero (adattatore HTTP) e stato fisico
     ├── MIGRAZIONI.md               # Migrazioni dello schema con Alembic
+    ├── ACCESSO.md                  # Login delle aziende (OIDC/ZITADEL) e registrazione self-service
     ├── OSSERVABILITA.md            # Metriche, traccia `traceparent`, protezione dei modelli (con monitoraggio/allarmi.yml)
     ├── API_SMOKE_TEST.md           # Smoke test dell'API con curl (Bash)
     └── API_SMOKE_TEST_WINDOWS.ps1  # Smoke test dell'API per PowerShell

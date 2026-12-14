@@ -61,7 +61,26 @@ def navigazione(corrente: str, dizionario: dict[str, str]) -> str:
     etichette = {"label": dizionario.get("theme_label", "Theme"), "auto": dizionario.get("theme_auto", "Auto"),
                  "light": dizionario.get("theme_light", "Light"), "dark": dizionario.get("theme_dark", "Dark")}
     codice = json.dumps(etichette, ensure_ascii=False).replace("<", "\u003c")
-    return (f'<nav class="topnav">{link}<button type="button" id="theme-toggle"></button></nav>' + (_SCRIPT_TEMA % codice))
+    return (f'<nav class="topnav">{link}{_link_account(dizionario)}<button type="button" id="theme-toggle"></button></nav>'
+            + (_SCRIPT_TEMA % codice))
+
+
+# Con il login delle aziende attivo (app/core/accesso.py): «Accedi», oppure «Esci · <azienda>» se c'è una sessione.
+_SCRIPT_ACCOUNT = (
+    '<script>(function(){var a=document.getElementById("account"),L=%s;'
+    'fetch("/auth/me",{cache:"no-store"}).then(function(r){return r.json()}).then(function(d){if(!d.user)return;'
+    'a.textContent=L.logout+" - "+(d.user.company||d.user.email||d.user.name);a.href="/auth/logout";a.title=d.user.email||""})'
+    '.catch(function(){})})();</script>')
+
+
+def _link_account(dizionario: dict[str, str]) -> str:
+    from app.core import accesso
+
+    if not accesso.attivo():
+        return ""
+    etichette = {"login": dizionario.get("account_login", "Sign in"), "logout": dizionario.get("account_logout", "Sign out")}
+    codice = json.dumps(etichette).replace("<", "\\u003c")
+    return f'<a id="account" href="/auth/login">{html.escape(etichette["login"])}</a>' + (_SCRIPT_ACCOUNT % codice)
 
 
 def _file_testi(lingua_pagina: str) -> list[dict]:

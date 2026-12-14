@@ -4,6 +4,7 @@ Estensioni: come un nodo (un caso d'uso) si aggancia al core senza che il core l
 Un modulo messo in `app/nodes/` (pacchetto vuoto nel core) che espone `ESTENSIONE` viene caricato all'avvio
 dell'API. L'estensione dichiara tutto ciò che porta con sé:
   - rotte e pagine (`registra_rotte(app)`), con il ruolo minimo di ognuna (`permessi`) e le pagine pubbliche;
+  - le rotte e le pagine aperte alle persone delle aziende entrate con il login (`rotte_azienda`, app/core/accesso.py);
   - voci della barra di navigazione (`nav`);
   - compiti in background legati al ciclo di vita dell'API (`compiti`, `chiusure`);
   - gestori dei lavori della coda dei tenant, per tipo (`lavori`: vedi app/core/smistatore.py);
@@ -58,6 +59,7 @@ class Estensione:
     testi: Path | None = None
     sorgenti: tuple[SorgenteImpostazioni, ...] = ()
     campi: tuple[Any, ...] = ()                                                          # settings_editor.Field
+    rotte_azienda: frozenset[tuple[str, str]] = frozenset()                              # (metodo, percorso) aperti alle aziende (login)
 
 
 _caricate: list[Estensione] | None = None
@@ -77,7 +79,7 @@ def carica_estensioni() -> list[Estensione]:
     if _caricate is not None:
         return _caricate
     _caricate = []
-    from app.core import ruoli
+    from app.core import accesso, ruoli
 
     for nome in _moduli_estensione():
         try:
@@ -87,6 +89,7 @@ def carica_estensioni() -> list[Estensione]:
             continue
         ruoli.PERMESSI.update(estensione.permessi)
         ruoli.ROTTE_PUBBLICHE.update(estensione.rotte_pubbliche)
+        accesso.registra_rotte_azienda(estensione.rotte_azienda)
         _caricate.append(estensione)
     return _caricate
 

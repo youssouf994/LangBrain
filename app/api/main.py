@@ -24,9 +24,10 @@ from fastapi.responses import JSONResponse, PlainTextResponse, StreamingResponse
 from fastapi.security import APIKeyHeader
 from pydantic import BaseModel
 
+from app.api.accesso_routes import registra_rotte as registra_rotte_accesso
 from app.api.settings_routes import register_routes as register_settings_routes
 from app.agents.agent_registry import AgenteConFigliError, AgentRegistry, ErroreGerarchia
-from app.core import conservazione, metriche, riconciliazione
+from app.core import accesso, conservazione, metriche, registrazione, riconciliazione
 from app.core.avvio import verifica_avvio
 from app.core.contesto import MiddlewareContesto
 from app.core.metriche import MiddlewareMetriche
@@ -135,7 +136,11 @@ async def autentica_e_autorizza(request: Request, chiave: str | None = Security(
     if (request.method, percorso) in ROTTE_PUBBLICHE:
         request.state.ruolo = None
         return
-    if not autenticazione_attiva():
+    sessione = getattr(request.state, "sessione", None)
+    if sessione is not None and chiave is None:
+        request.state.ruolo = _ruolo_della_sessione(request, sessione, percorso)
+        return
+    if not autenticazione_attiva() and not accesso.attivo():
         request.state.ruolo = Ruolo.PRIMARIO
         return
     ruolo = ruolo_della_chiave(chiave)
@@ -150,6 +155,26 @@ async def autentica_e_autorizza(request: Request, chiave: str | None = Security(
     richiesto = ruolo_minimo(request.method, percorso)
     if ruolo < richiesto:
         raise _nega_per_ruolo(ruolo, richiesto)
+
+
+def _ruolo_della_sessione(request: Request, sessione: "accesso.Sessione", percorso: str) -> Ruolo:
+    """
+    Una persona di un'azienda (login OIDC, `app/core/accesso.py`): solo le rotte dell'azienda, solo dalla stessa origine se
+    la richiesta cambia qualcosa, e col ruolo che ha nella propria azienda.
+    """
+    ruolo = sessione.ruolo
+    if ruolo is None:
+        raise HTTPException(status_code=403, detail=scegli("Nessun ruolo nella tua azienda.", "No role in your company."))
+    if not accesso.rotta_aziendale(request.method, percorso):
+        raise HTTPException(status_code=403, detail=scegli(
+            "Funzione riservata a chi gestisce l'installazione.", "This function is reserved to whoever runs the installation."))
+    if request.method not in accesso.METODI_SICURI and not accesso.stessa_origine(
+            {k.lower(): v for k, v in request.headers.items()}, request.headers.get("host", "")):
+        raise HTTPException(status_code=403, detail=scegli("Richiesta da un'altra origine.", "Request from another origin."))
+    richiesto = ruolo_minimo(request.method, percorso)
+    if ruolo < richiesto:
+        raise _nega_per_ruolo(ruolo, richiesto)
+    return ruolo
 
 
 def _strumenti_correnti() -> dict:
@@ -172,7 +197,13 @@ async def lifespan(app: FastAPI):
     configura_log()  # LANGBRAIN_LOG_FORMAT=json: una riga JSON per evento, senza segreti
     verifica_avvio()  # database e chiave API configurati come richiesto, altrimenti ErroreAvvio
     for avviso in avvisi_configurazione():
+        if accesso.attivo() and not autenticazione_attiva():
+            avviso = scegli("Login delle aziende attivo ma nessuna chiave API: le funzioni dell'installazione non sono raggiungibili.",
+                            "Company login is on but there is no API key: the installation's own functions cannot be reached.")
         logger.warning(avviso)
+    if accesso.attivo():
+        logger.info("Login delle aziende attivo (%s); registrazione %s.", accesso.configurazione().issuer,
+                    "aperta" if registrazione.attiva() else "chiusa")
     async with multiprocesso.blocco("avvio"):  # più processi: schema e migrazioni si fanno una volta alla volta
         await db.init_db()
         await registry.init_registry_db()
@@ -221,8 +252,10 @@ app = FastAPI(
 metriche.registra_collettore(aggiorna_metriche_base)
 metriche.registra_collettore(aggiorna_metriche_dispositivi)
 app.add_middleware(MiddlewareMetriche)  # contatori e durate delle richieste per `GET /metrics` (aggiunto prima: è il più interno)
+app.add_middleware(accesso.MiddlewareAccesso)  # persone delle aziende (login OIDC): tenant e attore della richiesta
 app.add_middleware(MiddlewareContesto)  # correlation id, attore e traccia (X-Correlation-Id, X-Actor, traceparent) per ogni richiesta
 register_settings_routes(app)
+registra_rotte_accesso(app)  # /auth/* e /signup: login delle aziende e registrazione (404 se non configurati)
 for _estensione in carica_estensioni():  # rotte e pagine dei nodi installati (app/nodes)
     if _estensione.registra_rotte:
         _estensione.registra_rotte(app)
@@ -1213,10 +1246,16 @@ async def _riepilogo_quota(tenant: str) -> dict:
 
 
 @app.get("/llm/quota", tags=["LLM"], response_model=LlmQuotaResponse)
-async def get_llm_quota(tenant: str = Query(..., description="Il tenant (azienda) di cui leggere la quota.")):
+async def get_llm_quota(request: Request, tenant: str | None = Query(
+        None, description="Il tenant (azienda) di cui leggere la quota; per chi è entrato con il login vale sempre la sua azienda.")):
     """Token usati dal tenant nel mese, piano (prova o chiave propria), limiti e stima dei lavori che restano."""
     from app.core.tenant import ErroreTenant
 
+    sessione = getattr(request.state, "sessione", None)
+    if sessione is not None and request.headers.get("x-api-key") is None:
+        tenant = sessione.tenant
+    if not tenant:
+        raise HTTPException(status_code=422, detail=scegli("Indica il tenant.", "The tenant is required."))
     try:
         return await _riepilogo_quota(tenant)
     except ErroreTenant as exc:
