@@ -73,17 +73,27 @@ cmake --preset HostDebug; cmake --build --preset HostDebug; ctest --preset HostD
 - `.env` (non nel repository): `NODO_TOKEN` con lo stesso token compilato nel firmware.
 - Avvio con `python -m app.serve` su Windows, Postgres con `docker compose up -d postgres`.
 
-Le correzioni nate durante la prova:
+Il codice provato è il commit `a6aaa62` più una sola modifica: `app/MAO/model_access_object.py` non passa più `temperature`
+alla chiamata Anthropic (aggiramento della issue #16, non la sua correzione).
+
+Questo branch contiene anche due correzioni arrivate dopo la prova, quindi **non provate al banco**:
 
 - `app/serve.py`: Ctrl+C chiude il server anche su Windows (issue #17).
 - `app/api/main.py`: `POST /effectors/reconcile` e la riconciliazione periodica includono sempre i dispositivi veri dichiarati
   in `configurazione.toml`. Prima includevano solo quelli già usati nel processo che riceveva la richiesta, e con più worker
-  la risposta era spesso vuota.
-- `app/MAO/model_access_object.py`: alla chiamata Anthropic non si passa più `temperature`. È un aggiramento della issue #16,
-  non la sua correzione.
-- Un difetto trovato e non ancora corretto in questo branch: con `ACTION` il sotto-agente invia sempre `valore_attivo`, quindi
-  un organo può accendere il servo ma non spegnerlo (issue #19).
+  la risposta era spesso vuota. Corrisponde alla prima osservazione della sezione 5 dei risultati.
+
+Il difetto principale emerso dalla prova non è corretto in questo branch: con `ACTION` il sotto-agente invia sempre
+`valore_attivo`, quindi un organo può accendere il servo ma non spegnerlo (issue #19).
 
 ## Risultati
 
-_Da completare._
+Il resoconto completo è in [RISULTATI.md](RISULTATI.md). In breve:
+
+- Il firmware ha superato tutte le prove senza LangBrain (F1-F11): DHCP e indirizzo di riserva, letture, comandi, ripetizioni,
+  valori non ammessi, token sbagliato.
+- LangBrain legge la scheda e la comanda: un `ACTION` del modello ha portato il servo in ON (C2), un'escalation con dato
+  impossibile è stata respinta dal Brain (C3). Circa 15 minuti di interrogazioni ogni 30 s senza errori di trasporto.
+- **La prova 3.4 è fallita:** sotto 28 °C il servo doveva tornare in OFF, ma alla scheda non è arrivato nessun `POST` (#19).
+- Non verificati: il movimento fisico del servo il 15 dicembre (mancava l'alimentazione a 5 V), un OFF deciso da un agente,
+  i guasti di rete e il funzionamento oltre i 15 minuti.
