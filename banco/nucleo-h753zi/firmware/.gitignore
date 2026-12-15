@@ -1,0 +1,11 @@
+# Output CMake/Ninja e firmware generati dai preset del progetto.
+/build/
+
+# Configurazioni locali degli IDE e dei language server.
+/.settings/
+/.vscode/
+/.clangd
+
+# Python
+__pycache__/
+*.pyc

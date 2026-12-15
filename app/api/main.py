@@ -179,7 +179,12 @@ def _ruolo_della_sessione(request: Request, sessione: "accesso.Sessione", percor
 
 def _strumenti_correnti() -> dict:
     """Tutti i tool noti al processo: quelli del grafo e quelli registrati (anche dai nodi installati)."""
-    from app.tools.effectors import tool_registrati
+    from app.tools.effectors import get_tool, tool_registrati
+    # I dispositivi veri dichiarati in configurazione.toml (con un adattatore e un nome esatto, non un pattern) si creano qui:
+    # altrimenti la riconciliazione vedrebbe solo quelli già usati in questo processo, e con più worker ognuno ha i suoi.
+    for regola in get_configurazione().regole:
+        if regola.adattatore and not any(c in regola.nome for c in "*?["):
+            get_tool(regola.nome)
     return {**tool_registrati(), **_shared_tools}
 
 

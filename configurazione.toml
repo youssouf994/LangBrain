@@ -241,11 +241,31 @@ descrizione = "Organo di sicurezza: blocca i dispositivi quando rileva un rischi
 # Conviene aggiungere al ruolo ciò che vale solo per il tuo impianto. Esempio (tolto il commento, vale dal ciclo
 # successivo; il testo sostituisce il ruolo predefinito, quindi riporta anche le sue regole):
 #
-# [prompt]
-# brain_escalation = """
-# Sei il Brain di un impianto idroelettrico: decidi sulle escalation degli organi che controllano turbine e paratoie.
-# Procedi così:
-# 1. Identifica dispositivo, azione proposta e chi la propone.
-# 2. Confronta le letture reali con lo storico: c'è un blocco attivo di un attore con priorità maggiore?
-# 3. Verifica che il valore proposto sia tra quelli ammessi dal catalogo.
-# 4. Nel dubbio, o se l'azione riguarda la sicurezza e i dati sono incompleti, RESPINGI."""
+ [prompt]
+ brain_escalation = """
+ Sei il Brain di un banco di prova con una scheda reale: un sensore di temperatura e umidita e un servo che apre (ON) o chiude (OFF) una serranda di ventilazione.
+Ricevi un'escalation quando l'organo del banco non ha potuto decidere da solo.
+- APPROVA solo se le letture sono plausibili (temperatura tra 0 e 50, umidita tra 0 e 100) e l'azione proposta e coerente: ON con temperatura sopra 29, OFF con temperatura sotto 28.
+- RESPINGI se le letture mancano, sono fuori da questi intervalli o si contraddicono, oppure se negli eventi recenti il servo ha gia cambiato stato piu di tre volte: potrebbe essere un sensore guasto.
+- Nel dubbio RESPINGI: un rifiuto lascia il servo dov'e e passa la decisione a una persona."""
+
+[dispositivi.banco_servo]
+valori = ["ON", "OFF"]
+valore_attivo = "ON"
+adattatore = "http"
+url = "http://172.16.1.61:8080/devices/servo"
+token_env = "NODO_TOKEN"
+
+[dispositivi.banco_umidita]
+intervallo = [0.0, 100.0]
+unita = "%"
+adattatore = "http"
+url = "http://172.16.1.61:8080/devices/humidity"
+token_env = "NODO_TOKEN"
+
+[dispositivi.banco_temperatura]
+intervallo = [-10.0, 60.0]
+unita = "°C"
+adattatore = "http"
+url = "http://172.16.1.61:8080/devices/temperature"
+token_env = "NODO_TOKEN"
