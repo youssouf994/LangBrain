@@ -55,6 +55,36 @@ def _sorveglia_richiesta_di_riavvio(file: Path, fermati, esito: dict) -> None:
         time.sleep(0.5)
 
 
+ATTESA_WORKER_SECONDI = 20   # alla chiusura: oltre i 10 s concessi alle connessioni aperte, il tempo per lo shutdown dell'app
+
+
+class _Supervisore(Multiprocess):
+    """
+    Come quello di uvicorn, ma alla chiusura non aspetta un worker per sempre: passato `ATTESA_WORKER_SECONDI` lo termina a forza.
+    Su Windows lo stop "gentile" di uvicorn (CTRL_BREAK_EVENT al pid) non raggiunge i worker, che non sono in un gruppo di
+    processi proprio: un worker che non ha visto Ctrl+C dal terminale bloccherebbe il supervisore all'infinito.
+    """
+
+    def join_all(self) -> None:
+        scadenza = time.monotonic() + ATTESA_WORKER_SECONDI
+        for processo in self.processes:
+            processo.process.join(max(0.0, scadenza - time.monotonic()))
+            if processo.process.is_alive():
+                print(f"Il processo {processo.pid} non si è fermato entro {ATTESA_WORKER_SECONDI} s: chiuso a forza.", file=sys.stderr)
+                processo.process.kill()
+                processo.process.join()
+
+
+def _riattiva_ctrl_c() -> None:
+    """
+    Su Windows un processo può ereditare Ctrl+C disattivato (se chi l'ha avviato l'ha messo in un nuovo gruppo di processi): allora
+    Ctrl+C nel terminale non arriva mai a Python e il server non si ferma. Lo si riattiva esplicitamente; i worker lo ereditano.
+    """
+    if os.name == "nt":
+        import ctypes
+        ctypes.windll.kernel32.SetConsoleCtrlHandler(None, False)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Avvia LangBrain con più processi.")
     parser.add_argument("--host", default=os.getenv("LANGBRAIN_HOST", "127.0.0.1"))
@@ -62,6 +92,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--workers", default=None, help="numero di processi o 'auto' (predefinito: LANGBRAIN_WORKERS o auto)")
     parser.add_argument("--log-level", default="info")
     argomenti = parser.parse_args(argv)
+    _riattiva_ctrl_c()
 
     try:
         verifica_avvio()  # un messaggio chiaro e nessun processo avviato, invece di N worker che falliscono
@@ -77,11 +108,12 @@ def main(argv: list[str] | None = None) -> int:
     if configura_log():  # LANGBRAIN_LOG_FORMAT=json: anche i log di uvicorn escono in JSON
         extra["log_config"] = configurazione_uvicorn()
     config = uvicorn.Config(APP, host=argomenti.host, port=argomenti.port, workers=processi, log_level=argomenti.log_level,
+                            timeout_graceful_shutdown=10,   # un flusso /graph/run/stream rimasto aperto non blocca la chiusura
                             **extra)
     esito: dict = {}
     sock = config.bind_socket()
     if processi > 1:
-        supervisore = Multiprocess(config, sockets=[sock])
+        supervisore = _Supervisore(config, sockets=[sock])
         fermati = supervisore.should_exit.set
     else:
         server = uvicorn.Server(config)
