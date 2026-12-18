@@ -5,3 +5,5 @@
 # Stessi due valori finti di MISTRAL_API_KEY dopo il cherry-pick su main (commit c77eeb5; i vecchi hash 44c70e1 restano per il ramo feature/simulazione-energia).
 c77eeb54ee1e5098a6395cc541d89ede7fa467d1:tests/test_errori_llm.py:generic-api-key:239
 c77eeb54ee1e5098a6395cc541d89ede7fa467d1:tests/test_errori_llm.py:generic-api-key:251
+# Nome di parametro (auth_key) in un header di terze parti (LwIP di ST) nel firmware del ramo test/banco-nucleo-h753zi: non è una chiave.
+74ba9f99f0ccc07f3d4e7a3f9b396605d2c9e560:banco/nucleo-h753zi/firmware/Middlewares/Third_Party/LwIP/src/include/lwip/apps/snmpv3.h:generic-api-key:84
