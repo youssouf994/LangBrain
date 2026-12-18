@@ -5,6 +5,7 @@ Rappresenta un nodo in una gerarchia ad albero a N livelli:
 """
 
 import logging
+import re
 from typing import Any
 from langchain_core.messages import AIMessage
 
@@ -60,9 +61,11 @@ class DynamicAgent(BaseAgent):
         targets, catalogo = self.managed_targets, self.tool_value_catalog
         formato = scegli(
             "Devi decidere se eseguire un'azione (ACTION), fare escalation al Padre (ESCALATE), o fare nulla (NONE).\n"
-            "Rispondi ESATTAMENTE nel formato:\nDECISIONE: [ACTION|ESCALATE|NONE]\nMOTIVAZIONE: [spiegazione]",
+            "Rispondi ESATTAMENTE nel formato:\nDECISIONE: [ACTION|ESCALATE|NONE]\nMOTIVAZIONE: [spiegazione]\n"
+            + DynamicAgent._RIGA_VALORE[0],
             "Decide whether to take an action (ACTION), escalate to your parent (ESCALATE) or do nothing (NONE).\n"
-            "Answer EXACTLY in the format:\nDECISION: [ACTION|ESCALATE|NONE]\nREASON: [explanation]")
+            "Answer EXACTLY in the format:\nDECISION: [ACTION|ESCALATE|NONE]\nREASON: [explanation]\n"
+            + DynamicAgent._RIGA_VALORE[1])
         if len(targets) > 1:
             formato = self._formato_multi_target()
         custom = self._custom_system_prompt
@@ -88,10 +91,28 @@ class DynamicAgent(BaseAgent):
         return scegli(
             "Per OGNI target decidi se eseguire un'azione (ACTION), fare escalation al Padre (ESCALATE) o fare nulla (NONE).\n"
             "Rispondi ESATTAMENTE con un blocco per target, nel formato:\n"
-            "TARGET: [nome del target]\nDECISIONE: [ACTION|ESCALATE|NONE]\nMOTIVAZIONE: [spiegazione]",
+            "TARGET: [nome del target]\nDECISIONE: [ACTION|ESCALATE|NONE]\nMOTIVAZIONE: [spiegazione]\n"
+            + DynamicAgent._RIGA_VALORE[0],
             "For EACH target decide whether to take an action (ACTION), escalate to your parent (ESCALATE) or do nothing (NONE).\n"
             "Answer EXACTLY with one block per target, in the format:\n"
-            "TARGET: [target name]\nDECISION: [ACTION|ESCALATE|NONE]\nREASON: [explanation]")
+            "TARGET: [target name]\nDECISION: [ACTION|ESCALATE|NONE]\nREASON: [explanation]\n"
+            + DynamicAgent._RIGA_VALORE[1])
+
+    # Riga facoltativa del contratto: con ACTION indica il valore da inviare al target (senza, vale `valore_attivo`).
+    _RIGA_VALORE = ("VALORE: [con ACTION, il valore da inviare, tra quelli validi del target]",
+                    "VALUE: [with ACTION, the value to send, among the target's valid values]")
+
+    @staticmethod
+    def estrai_valore(testo: str) -> str | None:
+        """
+        Il valore della riga `VALORE: <valore>` (o `VALUE: <value>`) del blocco di un target, tollerando markdown e
+        parentesi quadre; None se la riga manca o è vuota. Il valore si legge solo da quella riga, mai dalla motivazione.
+        """
+        trovata = re.search(r"(?im)^[\s*_`#>-]*VAL(?:ORE|UE)[*_`]*\s*:\s*(.*)$", testo or "")
+        if not trovata:
+            return None
+        valore = re.sub(r"[*_`]", "", trovata.group(1)).strip().strip("[]\"'").strip()
+        return valore or None
 
     @property
     def user_prompt_template(self) -> str:
@@ -283,7 +304,8 @@ class DynamicAgent(BaseAgent):
         target = s["target"]
         reason = f"Conflitto/anomalia rilevata da {self.name}: {motivo}"
         logger.warning(f"[{self.name}] Escalation inviata a '{self.parent_agent_name}' per {target}")
-        proposta = get_configurazione().valore_attivo(target)
+        # La proposta al padre: il valore della riga VALORE, se c'è, altrimenti quello attivo del target.
+        proposta = self.estrai_valore(motivo) or get_configurazione().valore_attivo(target)
         escalation = self.create_escalation(
             target_device=target,
             proposed_action=proposta,
@@ -304,21 +326,23 @@ class DynamicAgent(BaseAgent):
 
     async def _agisci_su_target(self, s: dict[str, Any], risposta: str) -> tuple[dict[str, Any] | None, str]:
         target = s["target"]
-        valore_attivo = get_configurazione().valore_attivo(target)
+        # Il valore scelto dal modello (riga VALORE del blocco); senza, quello attivo del target come prima. Un valore
+        # non ammesso viene rifiutato da `applica_stato` (valida_comando): nessun comando, escalation con il motivo.
+        valore = self.estrai_valore(risposta) or get_configurazione().valore_attivo(target)
         risultato = await self.applica_stato(
             target=target,
             action="DYNAMIC_ACTION",
-            new_value=valore_attivo,
+            new_value=valore,
             reasoning=f"Azione consigliata da AI in {self.name}: {risposta.upper()}",
             escalated=False,
             tools_map=self.tools,
         )
         if risultato["status"] == APPLICATO:
-            return None, f"[{self.name}] Azione eseguita su {target} (applied=True)."
+            return None, f"[{self.name}] Azione eseguita su {target}: inviato {valore} (applied=True)."
         if risultato["status"] == GIA_IMPOSTATO:
-            return None, f"[{self.name}] {target} già impostato: nessuna azione necessaria."
+            return None, f"[{self.name}] {target} già impostato a {valore}: nessuna azione necessaria."
         # Priorità insufficiente o guasto del dispositivo: il motivo sale al Padre nell'escalation
-        escalation = await self.escala_da_risultato(risultato, proposed_action=valore_attivo)
+        escalation = await self.escala_da_risultato(risultato, proposed_action=valore)
         if e_guasto_tool(risultato):
             testo = f"[{self.name}] Guasto di {target}: {risultato['response']}. Escalation inviata a {self.parent_agent_name}."
         elif e_comando_non_ammesso(risultato):

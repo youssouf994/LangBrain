@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **`ACTION` con il valore scelto dal modello** (issue #19): il contratto della risposta del `DynamicAgent` ha la riga facoltativa `VALORE:` / `VALUE:` (target singolo e a blocchi). Prima veniva inviato sempre `valore_attivo`, quindi un agente poteva accendere un dispositivo a due stati ma non spegnerlo. Senza la riga il comportamento è quello di prima; un valore non ammesso non comanda nulla e sale al padre; i messaggi di esito riportano il valore. Test: `tests_windows/test_win_dynamic_action_value.py`.
 - **Provider Anthropic di nuovo utilizzabile**: `_chiedi_modello` non passa più `temperature` a `messages.create`, parametro assente dalla firma dell'SDK 1.15 e causa di `TypeError` a ogni chiamata. Un test confronta i parametri inviati con la firma dell'SDK installato (`tests/test_provider_fallback.py`).
 
 ### Company sign-in (OIDC) and self-service sign-up (2026-12-12)
