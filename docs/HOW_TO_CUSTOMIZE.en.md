@@ -954,6 +954,12 @@ If the custom `system_prompt_template` does not describe the answer format (`DEC
 system adds it, with the accepted values of the targets: the format is a contract of the code, not a choice of the
 user. An answer without a recognisable decision never counts as "no action": it stops the graph for the operator.
 
+With `ACTION` the model can name the value to send with the optional line `VALUE: <value>` (in Italian `VALORE:`), for
+example `OFF` to switch off a two-state device. Without the line the device's `valore_attivo` is sent, as before. The value
+is read only from that line, never from the reason, and goes through the same checks of `configurazione.toml`: if it is not
+accepted no command is sent and the reason goes up to the parent in an escalation. The outcome messages name the value
+sent or already set.
+
 An agent with several `managed_targets` decides them all with **one model call per cycle**: the answer has one block per
 target (`TARGET: <name>` followed by `DECISION:` and `REASON:`), and the system adds this format also to a custom prompt
 that describes only the single-target one. Only the targets that need a decision go to the model: a locked one waits to
