@@ -282,7 +282,7 @@ class Mao:
                 # Messages API: il system prompt è un parametro a parte e max_tokens è obbligatorio.
                 risposta = await client.messages.create(
                     model=modello, system=system_prompt, messages=[{"role": "user", "content": user_prompt}],
-                    temperature=temperature, max_tokens=tokens,
+                    max_tokens=tokens,
                 )
                 _annota_uso(getattr(risposta, "usage", None), "input_tokens", "output_tokens")
                 contenuto = "".join(b.text for b in risposta.content if getattr(b, "type", None) == "text").strip()

@@ -1,3 +1,4 @@
+import inspect
 import os
 import unittest
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -243,6 +244,16 @@ class ProviderAnthropicTest(unittest.IsolatedAsyncioTestCase):
         kwargs = create.call_args.kwargs
         self.assertEqual((kwargs["system"], kwargs["messages"], kwargs["max_tokens"]),
                          ("sistema", [{"role": "user", "content": "utente"}], 100))
+
+    async def test_i_parametri_di_messages_create_esistono_nella_firma_dell_sdk(self):
+        mao = self.crea_mao()
+        create = AsyncMock(return_value=self.messaggio("ok"))
+        with patch.object(mao.providers["anthropic"]["client"].messages, "create", create):
+            await mao.call_model("s", "u", provider="anthropic", max_tokens=10)
+        firma = inspect.signature(type(mao.providers["anthropic"]["client"].messages).create)
+        accettati = set(firma.parameters) - {"self"}
+        inviati = set(create.call_args.kwargs)
+        self.assertEqual(inviati - accettati, set(), f"parametri non accettati dall'SDK: {inviati - accettati}")
 
     async def test_risposta_troncata_raddoppia_i_token(self):
         mao = self.crea_mao()
