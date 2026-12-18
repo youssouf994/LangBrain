@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Provider Anthropic di nuovo utilizzabile**: `_chiedi_modello` non passa più `temperature` a `messages.create`, parametro assente dalla firma dell'SDK 1.15 e causa di `TypeError` a ogni chiamata. Un test confronta i parametri inviati con la firma dell'SDK installato (`tests/test_provider_fallback.py`).
+
 ### Company sign-in (OIDC) and self-service sign-up (2026-12-12)
 
 - **Sign-in for the people of the tenants** (`app/core/accesso.py`, `docs/ACCESSO.md`). Authorization Code + PKCE against an
