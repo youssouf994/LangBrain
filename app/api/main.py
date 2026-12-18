@@ -354,6 +354,8 @@ class LlmQuotaResponse(BaseModel):
     allowed: bool
     """Falso: la coda non prende i lavori del tenant finché la quota non torna disponibile."""
     reason: str | None
+    trial_ends_at: str | None = None
+    """In prova con `[llm.prova] giorni`: quando scade (ISO, UTC); null = nessuna scadenza in giorni o non in prova."""
     waiting_jobs: dict[str, int]
     """Lavori in attesa per motivo (quota esaurita)."""
 
@@ -1241,7 +1243,7 @@ async def _riepilogo_quota(tenant: str) -> dict:
         "monthly_token_limit": r.limite_token_mese, "trial_jobs_used": r.lavori_prova, "trial_jobs_limit": r.limite_lavori_prova,
         "trial_tokens_used": r.token_prova, "trial_tokens_limit": r.limite_token_prova, "jobs_done": r.lavori_fatti,
         "tokens_per_job": r.token_per_lavoro, "jobs_left_estimate": r.lavori_rimasti_stimati, "allowed": r.ammesso,
-        "reason": r.motivo, "waiting_jobs": await CodaLavori().motivi_di_attesa(tenant),
+        "reason": r.motivo, "trial_ends_at": r.prova_fino_al, "waiting_jobs": await CodaLavori().motivi_di_attesa(tenant),
     }
 
 

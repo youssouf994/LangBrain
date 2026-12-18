@@ -2,7 +2,10 @@
    Inserted by app/core/pagine_web.py where a page has the SETTINGS_FORM_JS marker, inside <script>.
    The page needs the elements: key, use-key, lang-switch, notice, tabs, panel, count, restart, restore, discard, save, and
    the i18n block. <html data-view="..."> picks the files shown as tabs (see Estensione.sorgenti); a page can define
-   window.SETTINGS_HOOKS = { loaded(data), saved() } before this script. Never write the closing script tag in it. */
+   window.SETTINGS_HOOKS = { loaded(data), saved(), endpoints: { fields, save, restore } } before this script: `endpoints`
+   points the form at other routes with the same shape as /config/api/* (e.g. the settings of the signed-in company).
+   With <html data-account="company"> (a person of a company, see pagine_web.componi) the API key box is hidden: the
+   session cookie is the credential. Never write the closing script tag in it. */
 "use strict";
 const $ = (id) => document.getElementById(id);
 let I18N = { lang: "en", t: {} };
@@ -12,6 +15,12 @@ const tx = (key, fallback) => I18N.t[key] ?? fallback;
 { const q = new URLSearchParams(location.search); q.set("lang", t("other_lang")); $("lang-switch").href = `?${q}`; }
 const VIEW = document.documentElement.dataset.view || "config";  // which files this page shows (see Estensione.sorgenti)
 const HOOKS = window.SETTINGS_HOOKS || {};  // a page of a node can react to loading and saving: { loaded(data), saved() }
+const ENDPOINTS = { fields: "/config/api/fields", save: "/config/api/save", restore: "/config/api/restore", ...(HOOKS.endpoints || {}) };
+const COMPANY = document.documentElement.dataset.account === "company";
+if (COMPANY) {  // restore = the company drops its own values (the install's apply again), not a .bak file
+  $("key").closest("label").hidden = true; $("use-key").hidden = true;
+  $("restore").textContent = t("restore_company");
+}
 let TABS = [];
 const LOCALE = I18N.lang === "it" ? "it-IT" : "en-GB";
 const S = { key: "", data: null, edits: {}, errors: {}, tab: "" };
@@ -143,7 +152,7 @@ function fieldBox(f) {
   const h = help(f);
   if (h) box.append(el("div", { class: "help" }, h));
   if (f.kind !== "secret" && f.default !== null && f.default !== "" && f.kind !== "multiline") {
-    box.append(el("div", { class: "help" }, `${t("default_is", { value: shown(f, f.default) })}${f.in_file ? "" : ` · ${t("not_in_file")}`}`));
+    box.append(el("div", { class: "help" }, `${t("default_is", { value: shown(f, f.default) })}${f.in_file || COMPANY ? "" : ` · ${t("not_in_file")}`}`));
   }
   if (S.errors[f.id]) { box.classList.add("invalid"); box.append(el("div", { class: "err", role: "alert" }, S.errors[f.id])); }
   if (f.id in S.edits) box.classList.add("changed");
@@ -173,9 +182,11 @@ function draw() {
   const file = S.data.files[S.tab];
   const panel = $("panel");
   const kids = [];
-  const info = el("p", { class: "muted" }, t("file_in_use", { name: file.name }));
-  if (!file.exists) info.append(document.createTextNode(` · ${t("file_missing", { name: file.name })}`));
-  kids.push(info);
+  if (!COMPANY) {  // a company sees its values, not the files of the install
+    const info = el("p", { class: "muted" }, t("file_in_use", { name: file.name }));
+    if (!file.exists) info.append(document.createTextNode(` · ${t("file_missing", { name: file.name })}`));
+    kids.push(info);
+  }
   const groups = [];
   for (const f of S.data.fields) if (f.source === S.tab && !groups.includes(f.group)) groups.push(f.group);
   for (const g of groups) {
@@ -201,7 +212,7 @@ function refreshBar() {
 // ---------------------------------------------------------------- loading and saving
 async function load() {
   try {
-    S.data = await api("/config/api/fields");
+    S.data = await api(ENDPOINTS.fields);
     $("restart").hidden = !S.data.can_restart;
     notice("");
     draw();
@@ -215,7 +226,7 @@ async function save() {
   if (Object.keys(changes).some((id) => id.startsWith("env:API_KEY")) && !confirm(t("key_change_warn"))) return;
   $("save").disabled = true;
   try {
-    const r = await api("/config/api/save", "POST", { changes });
+    const r = await api(ENDPOINTS.save, "POST", { changes });
     S.edits = {}; S.errors = {};
     await load();
     const restart = r.restart.map((id) => label(S.data.fields.find((f) => f.id === id)));
@@ -228,12 +239,12 @@ async function save() {
   }
 }
 async function restore() {
-  if (!confirm(t("confirm_restore"))) return;
+  if (!confirm(t(COMPANY ? "confirm_restore_company" : "confirm_restore"))) return;
   try {
-    const r = await api("/config/api/restore", "POST", {});
+    const r = await api(ENDPOINTS.restore, "POST", {});
     S.edits = {}; S.errors = {};
     await load();
-    notice(t("restored", { files: r.restored.join(", ") }), true);
+    notice(COMPANY ? t("restored_company") : t("restored", { files: r.restored.join(", ") }), true);
   } catch (e) {
     notice(e.status === 404 ? t("nothing_to_restore") : e.message);
   }

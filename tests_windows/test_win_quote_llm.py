@@ -37,15 +37,17 @@ class ConfigurazioneTest(unittest.TestCase):
         c = costruisci_configurazione({})
         self.assertFalse(c.llm_prova_attiva)
         self.assertEqual((c.llm_prova_lavori, c.llm_prova_token_massimi, c.llm_chiave_propria_token_mese), (15, 500_000, 0))
+        self.assertEqual(c.llm_prova_giorni, 20)
 
     def test_nomi_italiani_e_inglesi(self):
-        it = costruisci_configurazione({"llm": {"prova": {"attiva": 1, "lavori": 10, "token_massimi": 0},
+        it = costruisci_configurazione({"llm": {"prova": {"attiva": 1, "lavori": 10, "token_massimi": 0, "giorni": 30},
                                                 "chiave_propria": {"token_mese": 2_000_000}}})
-        en = costruisci_configurazione({"llm": {"trial": {"enabled": True, "jobs": 10, "max_tokens": 0},
+        en = costruisci_configurazione({"llm": {"trial": {"enabled": True, "jobs": 10, "max_tokens": 0, "days": 30},
                                                 "own_key": {"tokens_per_month": 2_000_000}}})
         for c in (it, en):
             self.assertTrue(c.llm_prova_attiva)
             self.assertEqual((c.llm_prova_lavori, c.llm_prova_token_massimi, c.llm_chiave_propria_token_mese), (10, 0, 2_000_000))
+            self.assertEqual(c.llm_prova_giorni, 30)
 
     def test_voci_sbagliate_rifiutate(self):
         for dati in ({"prova": {"fatture": 3}}, {"prova": {"lavori": -1}}, {"chiave_propria": {"token_mese": "tanti"}},
@@ -103,6 +105,36 @@ class QuoteTest(BaseDb):
         self.assertEqual((esito.piano, esito.ammesso, esito.lavori_rimasti), (PROVA, False, 0))
         self.assertIn("Prova gratuita terminata", esito.motivo)
         self.assertTrue((await self.quote.esito("beta")).ammesso)   # un altro tenant non ne risente
+
+    async def test_la_prova_scade_dopo_i_giorni_dal_primo_login(self):
+        configura(prova={"attiva": 1, "lavori": 100, "giorni": 20})
+        await self.quote.inizia_prova("acme")                      # il primo login
+        self.ora.ora = datetime(2026, 12, 20, 9, 0, 0)
+        await self.quote.inizia_prova("acme")                      # un login dopo non sposta l'inizio
+        esito = await self.quote.esito("acme")
+        self.assertTrue(esito.ammesso)
+        self.assertEqual(esito.prova_fino_al, datetime(2027, 1, 1, 9, 0, 0))
+        self.assertEqual((await self.quote.riepilogo("acme")).prova_fino_al, "2027-01-01T09:00:00")
+        self.ora.ora = datetime(2027, 1, 1, 9, 0, 0)
+        esito = await self.quote.esito("acme")
+        self.assertEqual((esito.ammesso, esito.lavori_rimasti), (False, 0))
+        self.assertIn("Prova gratuita scaduta", esito.motivo)
+        self.assertIn("01/01/2027", esito.motivo)
+        # chi passa alla propria chiave continua
+        await self.quote.imposta_piano("acme", CHIAVE_PROPRIA)
+        self.assertTrue((await self.quote.esito("acme")).ammesso)
+        # senza login la prova parte dal primo uso; giorni = 0: nessuna scadenza
+        await self.quote.registra_lavoro("beta")
+        self.ora.ora = datetime(2027, 3, 1)
+        self.assertFalse((await self.quote.esito("beta")).ammesso)
+        configura(prova={"attiva": 1, "lavori": 100, "giorni": 0})
+        self.assertTrue((await self.quote.esito("beta")).ammesso)
+
+    async def test_senza_prova_attiva_il_login_non_scrive_nulla(self):
+        configura()
+        await self.quote.inizia_prova("acme")
+        with connetti(self.db) as conn:
+            self.assertEqual(conn.execute("SELECT count(*) FROM tenant_plans").fetchone()[0], 0)
 
     async def test_la_prova_finisce_anche_al_tetto_di_token(self):
         configura(prova={"attiva": 1, "lavori": 100, "token_massimi": 1000})

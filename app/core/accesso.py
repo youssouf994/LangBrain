@@ -409,6 +409,23 @@ def rotta_aziendale(metodo: str, percorso: str) -> bool:
     return (metodo.upper(), percorso) in ROTTE_AZIENDA
 
 
+# Le pagine dell'installazione che una persona di un'azienda non vede (404, come se non ci fossero), salvo che un nodo le
+# dichiari dell'azienda. Le loro API sono già chiuse dai ruoli: qui si nasconde ciò che il browser aprirebbe.
+PAGINE_INSTALLAZIONE = frozenset({"/config", "/docs", "/docs/oauth2-redirect", "/redoc", "/openapi.json", "/demo"})
+
+
+def pagina_nascosta(percorso: str) -> bool:
+    return percorso in PAGINE_INSTALLAZIONE and not rotta_aziendale("GET", percorso)
+
+
+def pagina_iniziale() -> str | None:
+    """La prima pagina della barra che un'azienda può aprire (dove porta `/`); None se i nodi non ne hanno."""
+    from app.core.pagine_web import voci_visibili
+
+    voci = voci_visibili(azienda=True)
+    return voci[0].href if voci else None
+
+
 def stessa_origine(intestazioni: dict[str, str], host: str) -> bool:
     """
     Protezione CSRF per le richieste che cambiano qualcosa con il cookie di sessione: se il browser dichiara l'origine
@@ -441,7 +458,8 @@ class MiddlewareAccesso:
     """
     Middleware ASGI puro: con una sessione valida (e nessuna `X-API-Key`) mette la sessione in `request.state.sessione` ed
     esegue la richiesta dentro `con_tenant(<azienda>)` con l'attore della persona. Senza sessione, una pagina dell'azienda
-    rimanda al login. Con il login spento non fa nulla.
+    rimanda al login. Con una sessione, le pagine dell'installazione (`PAGINE_INSTALLAZIONE`) rispondono 404 e la radice
+    aperta nel browser porta alla prima pagina dell'azienda. Con il login spento non fa nulla.
     """
 
     def __init__(self, app):
@@ -464,6 +482,15 @@ class MiddlewareAccesso:
                 return
             await self.app(scope, receive, send)
             return
+        percorso, metodo = scope.get("path", "/"), scope.get("method")
+        if metodo in ("GET", "HEAD") and pagina_nascosta(percorso):
+            await _vuota(send, 404)
+            return
+        if metodo == "GET" and percorso == "/" and "text/html" in intestazioni.get("accept", ""):
+            iniziale = pagina_iniziale()   # nel browser la radice (JSON di stato) non serve a un'azienda
+            if iniziale:
+                await _redirect(send, iniziale)
+                return
         scope.setdefault("state", {})["sessione"] = sessione
         with con_tenant(sessione.tenant), contesto(attore=sessione.attore):
             await self.app(scope, receive, send)
@@ -472,6 +499,12 @@ class MiddlewareAccesso:
 async def _redirect(send, destinazione: str) -> None:
     await send({"type": "http.response.start", "status": 303,
                 "headers": [(b"location", destinazione.encode("latin-1")), (b"cache-control", b"no-store")]})
+    await send({"type": "http.response.body", "body": b""})
+
+
+async def _vuota(send, stato: int) -> None:
+    await send({"type": "http.response.start", "status": stato,
+                "headers": [(b"content-length", b"0"), (b"cache-control", b"no-store")]})
     await send({"type": "http.response.body", "body": b""})
 
 

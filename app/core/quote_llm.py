@@ -7,7 +7,9 @@ nessuno deve tenere aggiornata una tabella di prezzi. Il provider non dà i toke
 Due piani per tenant (tabella `tenant_plans`). Un tenant senza riga parte in prova se `[llm.prova] attiva = 1` (il SaaS), altrimenti
 con la chiave propria (l'installazione di una sola azienda, che usa le sue chiavi: nessun limite se non lo si configura):
   - **prova** (`trial`): il tenant usa la chiave della piattaforma per `[llm.prova] lavori` lavori gratuiti (le fatture della
-    prova), con un tetto di sicurezza di `[llm.prova] token_massimi` token (0 = nessun tetto);
+    prova), con un tetto di sicurezza di `[llm.prova] token_massimi` token (0 = nessun tetto), per al massimo `[llm.prova]
+    giorni` giorni dall'inizio (`trial_started_at`: il primo login o il primo uso; 0 = nessuna scadenza). Finita la prova
+    l'azienda entra e vede i suoi dati, ma la coda non lavora più per lei finché non passa alla chiave propria;
   - **chiave propria** (`own_key`): il tenant paga il provider con la sua chiave; resta solo il freno mensile
     `[llm.chiave_propria] token_mese` (0 = nessuno), sostituibile per il singolo tenant (`monthly_token_limit`).
 
@@ -21,7 +23,7 @@ Tutto vive in Postgres: il conto è condiviso tra i processi e sopravvive ai ria
 
 import logging
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Callable, Iterable
 
 from sqlalchemy import case, func, select
@@ -59,6 +61,7 @@ class Esito:
     ammesso: bool
     motivo: str | None = None
     lavori_rimasti: int | None = None   # in prova: quanti lavori gratuiti restano (None: nessun limite in lavori)
+    prova_fino_al: datetime | None = None   # in prova con `[llm.prova] giorni`: quando scade (UTC)
 
 
 @dataclass(frozen=True)
@@ -78,6 +81,7 @@ class Riepilogo:
     lavori_rimasti_stimati: int | None
     ammesso: bool
     motivo: str | None
+    prova_fino_al: str | None = None   # ISO, UTC: quando scade la prova (None: niente scadenza in giorni o non in prova)
 
 
 class QuoteLlm:
@@ -107,7 +111,7 @@ class QuoteLlm:
                   "calls": uso.c.calls + 1, "updated_at": adesso})
         nel_piano = (archivio.inserimento(motore, piani)
                      .values(tenant_id=tenant, plan=iniziale, trial_tokens=totale if iniziale == PROVA else 0,
-                             tokens_total=totale, updated_at=adesso))
+                             tokens_total=totale, updated_at=adesso, trial_started_at=adesso))
         nel_piano = nel_piano.on_conflict_do_update(
             index_elements=[piani.c.tenant_id],
             set_={"trial_tokens": piani.c.trial_tokens + case((piani.c.plan == PROVA, totale), else_=0),
@@ -123,7 +127,7 @@ class QuoteLlm:
         iniziale = piano_iniziale()
         istruzione = (archivio.inserimento(self._motore(), piani)
                       .values(tenant_id=tenant, plan=iniziale, trial_jobs=1 if iniziale == PROVA else 0, jobs_done=1,
-                              updated_at=adesso))
+                              updated_at=adesso, trial_started_at=adesso))
         istruzione = istruzione.on_conflict_do_update(
             index_elements=[piani.c.tenant_id],
             set_={"trial_jobs": piani.c.trial_jobs + case((piani.c.plan == PROVA, 1), else_=0),
@@ -149,8 +153,23 @@ class QuoteLlm:
             valori["monthly_token_limit"] = None
         elif limite_token_mese is not None:
             valori["monthly_token_limit"] = limite_token_mese
-        istruzione = (archivio.inserimento(self._motore(), piani).values(tenant_id=tenant, **{"plan": piano_iniziale(), **valori})
+        istruzione = (archivio.inserimento(self._motore(), piani)
+                      .values(tenant_id=tenant, trial_started_at=valori["updated_at"], **{"plan": piano_iniziale(), **valori})
                       .on_conflict_do_update(index_elements=[piani.c.tenant_id], set_=valori))
+        async with self._motore().begin() as db:
+            await db.execute(istruzione)
+
+    async def inizia_prova(self, tenant: str) -> None:
+        """
+        Segna l'inizio della prova di un tenant che non ha ancora una riga (il primo login dell'azienda): da qui contano i
+        `[llm.prova] giorni`. Un tenant che ha già una riga resta com'è. Con la prova spenta non fa nulla.
+        """
+        if piano_iniziale() != PROVA:
+            return
+        adesso = self._orologio()
+        istruzione = (archivio.inserimento(self._motore(), piani)
+                      .values(tenant_id=valida_tenant(tenant), plan=PROVA, updated_at=adesso, trial_started_at=adesso)
+                      .on_conflict_do_nothing(index_elements=[piani.c.tenant_id]))
         async with self._motore().begin() as db:
             await db.execute(istruzione)
 
@@ -190,7 +209,13 @@ class QuoteLlm:
             if tetto and token_prova >= tetto:
                 return Esito(tenant, piano, False, f"Prova gratuita terminata: usati {token_prova} token della prova "
                              f"(massimo {tetto}). Per continuare inserire la chiave del proprio provider LLM.", 0)
-            return Esito(tenant, piano, True, None, rimasti)
+            inizio = (riga or {}).get("trial_started_at")
+            giorni = configurazione.llm_prova_giorni
+            fine = inizio + timedelta(days=giorni) if inizio is not None and giorni else None
+            if fine is not None and self._orologio() >= fine:
+                return Esito(tenant, piano, False, f"Prova gratuita scaduta: i {giorni} giorni sono finiti il "
+                             f"{fine:%d/%m/%Y}. Per continuare inserire la chiave del proprio provider LLM.", 0, fine)
+            return Esito(tenant, piano, True, None, rimasti, fine)
         limite = self._limite_mese(riga)
         if limite and token_mese >= limite:
             return Esito(tenant, piano, False, f"Quota del mese esaurita: {token_mese} token usati (limite {limite}). "
@@ -233,6 +258,7 @@ class QuoteLlm:
             limite_lavori_prova=configurazione.llm_prova_lavori, token_prova=token_prova,
             limite_token_prova=configurazione.llm_prova_token_massimi, lavori_fatti=lavori_fatti, token_per_lavoro=media,
             lavori_rimasti_stimati=rimasti, ammesso=esito.ammesso, motivo=esito.motivo,
+            prova_fino_al=esito.prova_fino_al.isoformat() if esito.prova_fino_al else None,
         )
 
 
